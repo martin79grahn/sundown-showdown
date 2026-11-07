@@ -1,0 +1,1613 @@
+extends Node2D
+## Sundown Showdown: a marshal walks up through a frontier town, a canyon and a railyard, shooting
+## up-left, up and up-right at outlaws, with a wanted outlaw waiting at the end of each stage.
+## World coordinates: y grows downward and the camera moves up, so screen y = world y + dist.
+
+const SAVE := "user://save.cfg"
+const W := 720.0
+const PANEL := 300.0
+const SCROLL := 62.0
+const STAGE_LEN := 5200.0
+const BULLET_SPEED := 920.0
+const DIRS := [Vector2(-0.5, -0.866), Vector2(0, -1), Vector2(0.5, -0.866)]
+const STAGES := [
+	{"name": "DUSTWATER TOWN", "theme": "town", "ground": Color("#d8b07a"), "ground2": Color("#c29864"), "tint": Color(1.0, 0.98, 0.94),
+		"margin": [130.0, 130.0], "shadow": Vector2(9, 7), "boss": "mae",
+		"groups": {"outlaws": 4, "flank": 3, "knives": 2, "riflemen": 2, "dynamite": 1}},
+	{"name": "RED MESA PASS", "theme": "canyon", "ground": Color("#d58c5a"), "ground2": Color("#bb7148"), "tint": Color(1.0, 0.92, 0.84),
+		"margin": [118.0, 118.0], "shadow": Vector2(13, 8), "boss": "jack",
+		"groups": {"outlaws": 3, "flank": 2, "knives": 2, "riflemen": 2, "dynamite": 2, "riders": 2}},
+	{"name": "SUNDOWN RAILYARD", "theme": "rail", "ground": Color("#b98a68"), "ground2": Color("#9e7154"), "tint": Color(1.0, 0.8, 0.74),
+		"margin": [150.0, 120.0], "shadow": Vector2(24, 9), "boss": "conductor",
+		"groups": {"outlaws": 3, "flank": 3, "knives": 2, "riflemen": 3, "dynamite": 2, "riders": 3}},
+]
+const FOES := {
+	"outlaw": {"hp": 1, "r": 18.0, "score": 100},
+	"rifleman": {"hp": 2, "r": 18.0, "score": 200},
+	"knife": {"hp": 1, "r": 16.0, "score": 150},
+	"dynamite": {"hp": 2, "r": 18.0, "score": 250},
+	"rider": {"hp": 3, "r": 26.0, "score": 400},
+}
+const LOOKS := {
+	"player": {"hat": Color("#d8c39a"), "shirt": Color("#3b6ea8"), "pants": Color("#5a4632"), "bandana": Color(0, 0, 0, 0), "hair": Color("#6b3e22")},
+	"outlaw": {"hat": Color("#2a2228"), "shirt": Color("#8a4a2e"), "pants": Color("#3e3a44"), "bandana": Color("#b7322c"), "hair": Color("#222")},
+	"rifleman": {"hat": Color("#5b4a3a"), "shirt": Color("#56683e"), "pants": Color("#3a3226"), "bandana": Color("#d6c06a"), "hair": Color("#222")},
+	"knife": {"hat": Color("#7a2a2a"), "shirt": Color("#c9b48a"), "pants": Color("#3e3a44"), "bandana": Color("#222228"), "hair": Color("#222")},
+	"dynamite": {"hat": Color("#3d3d48"), "shirt": Color("#9a7a3a"), "pants": Color("#4a3a2a"), "bandana": Color("#4a7ab0"), "hair": Color("#222")},
+	"rider": {"hat": Color("#1e1a20"), "shirt": Color("#5a2a4a"), "pants": Color("#2a2630"), "bandana": Color("#b7322c"), "hair": Color("#222")},
+}
+const BOSSES := {
+	"mae": {"name": "BLACKJACK MAE", "hp": 45.0, "r": 36.0, "bounty": 5000, "y": 0.2},
+	"jack": {"name": "IRONHIDE JACK", "hp": 70.0, "r": 46.0, "bounty": 8000, "y": 0.19},
+	"conductor": {"name": "THE CONDUCTOR", "hp": 90.0, "r": 40.0, "bounty": 12000, "y": 0.15},
+}
+const SIGNS := ["SALOON", "BANK", "HOTEL", "GENERAL STORE", "SHERIFF", "BARBER", "LIVERY", "ASSAY OFFICE", "POST OFFICE", "GUNSMITH", "DRY GOODS", "BATHS"]
+const ROOFS := [Color("#7a5a44"), Color("#5f6b74"), Color("#8a4b3c"), Color("#6b5e4e"), Color("#4f5a48"), Color("#866a50")]
+const PICKS := {
+	"coin": {"label": "+200", "col": Color("#ffd166")},
+	"heart": {"label": "+HEART", "col": Color("#ff6b6b")},
+	"boots": {"label": "FAST BOOTS", "col": Color("#c98a4b")},
+	"rifle": {"label": "LONG RIFLE", "col": Color("#9ad1ff")},
+	"twin": {"label": "TWIN SHOT", "col": Color("#ffe08a")},
+	"badge": {"label": "STAR BADGE!", "col": Color("#ffe66d")},
+}
+const SOUNDS := ["shot", "eshot", "hit", "down", "boom", "pick", "power", "hurt", "boss", "clear", "over", "start", "thud", "throw", "music"]
+
+var H := 1280.0
+var field_h := 1280.0
+var touch := false
+var screen := "title"                # title, play, pause, over, win
+var phase := "run"                   # run, poster, boss, clear
+var phase_t := 0.0
+var t := 0.0
+var dist := 0.0
+var scroll := SCROLL
+var stage := 0
+var loop := 0
+var score := 0
+var best := 0
+var new_best := false
+var pl := {}
+var pbul: Array = []
+var ebul: Array = []
+var enemies: Array = []
+var props: Array = []
+var decor: Array = []
+var pickups: Array = []
+var parts: Array = []
+var decals: Array = []
+var bombs: Array = []
+var weeds: Array = []
+var events: Array = []
+var boss := {}
+var banner := ""
+var banner_t := 0.0
+var shake := 0.0
+var over_t := 0.0
+var fingers := {}                    # touch index -> "stick", "fire0".."fire2", "pause" or ""
+var stick := Vector2.ZERO
+var weed_t := 5.0
+var muted := false
+var music: AudioStreamPlayer
+var sfx: Array = []
+var sounds := {}
+var font: Font
+var hud: Node2D
+var wo := Vector2.ZERO                # world draw offset: scroll plus shake
+var tint: ColorRect
+
+
+func _ready() -> void:
+	randomize()
+	font = ThemeDB.fallback_font
+	touch = OS.has_feature("mobile")
+	_setup_input()
+	_load()
+	_setup_audio()
+	tint = ColorRect.new()
+	var mat := CanvasItemMaterial.new()
+	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_MUL
+	tint.material = mat
+	tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(tint)
+	hud = Node2D.new()
+	add_child(hud)
+	hud.draw.connect(_draw_hud)
+	_fit()
+	_new_player()
+	_build_stage(0)
+	music.play()
+	music.stream_paused = muted
+
+
+func _setup_input() -> void:
+	_bind("left", [KEY_LEFT, KEY_A], [JOY_BUTTON_DPAD_LEFT], [JOY_AXIS_LEFT_X, -1.0])
+	_bind("right", [KEY_RIGHT, KEY_D], [JOY_BUTTON_DPAD_RIGHT], [JOY_AXIS_LEFT_X, 1.0])
+	_bind("up", [KEY_UP, KEY_W], [JOY_BUTTON_DPAD_UP], [JOY_AXIS_LEFT_Y, -1.0])
+	_bind("down", [KEY_DOWN, KEY_S], [JOY_BUTTON_DPAD_DOWN], [JOY_AXIS_LEFT_Y, 1.0])
+	_bind("fire0", [KEY_Z, KEY_J], [JOY_BUTTON_X, JOY_BUTTON_LEFT_SHOULDER], [])
+	_bind("fire1", [KEY_X, KEY_K, KEY_SPACE], [JOY_BUTTON_Y, JOY_BUTTON_A], [])
+	_bind("fire2", [KEY_C, KEY_L], [JOY_BUTTON_B, JOY_BUTTON_RIGHT_SHOULDER], [])
+	_bind("pause", [KEY_ESCAPE, KEY_P], [JOY_BUTTON_START], [])
+	_bind("ok", [KEY_ENTER, KEY_SPACE, KEY_X, KEY_Z, KEY_C], [JOY_BUTTON_A, JOY_BUTTON_START], [])
+
+
+func _bind(action: String, keys: Array, buttons: Array, axis: Array) -> void:
+	if not InputMap.has_action(action):
+		InputMap.add_action(action, 0.4)
+	for k in keys:
+		var e := InputEventKey.new()
+		e.physical_keycode = k
+		InputMap.action_add_event(action, e)
+	for b in buttons:
+		var e := InputEventJoypadButton.new()
+		e.button_index = b
+		InputMap.action_add_event(action, e)
+	if not axis.is_empty():
+		var e := InputEventJoypadMotion.new()
+		e.axis = axis[0]
+		e.axis_value = axis[1]
+		InputMap.action_add_event(action, e)
+
+
+# ------------------------------------------------------------------ sound and saving
+
+func _setup_audio() -> void:
+	music = AudioStreamPlayer.new()
+	music.volume_db = -6.0
+	add_child(music)
+	for i in 10:
+		var p := AudioStreamPlayer.new()
+		add_child(p)
+		sfx.append(p)
+	for n in SOUNDS:
+		var s: AudioStreamWAV = load("res://assets/sfx/%s.wav" % n)
+		if n == "music":
+			s.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			s.loop_begin = 0
+			s.loop_end = int(s.get_length() * s.mix_rate)
+		sounds[n] = s
+	music.stream = sounds.music
+
+
+func play(n: String, vol := 0.0) -> void:
+	if muted:
+		return
+	for p in sfx:
+		if not p.playing:
+			p.stream = sounds[n]
+			p.volume_db = vol
+			p.play()
+			return
+	sfx[0].stream = sounds[n]
+	sfx[0].volume_db = vol
+	sfx[0].play()
+
+
+func _load() -> void:
+	var cf := ConfigFile.new()
+	if cf.load(SAVE) == OK:
+		best = cf.get_value("game", "best", 0)
+		muted = cf.get_value("game", "muted", false)
+
+
+func _save() -> void:
+	var cf := ConfigFile.new()
+	cf.set_value("game", "best", best)
+	cf.set_value("game", "muted", muted)
+	cf.save(SAVE)
+
+
+# ------------------------------------------------------------------ input
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		touch = true
+		_fit()
+		if event.pressed:
+			var b := _button_at(event.position)
+			fingers[event.index] = b
+			if b == "stick":
+				_stick_at(event.position)
+			elif b == "pause" and screen in ["play", "pause"]:
+				_toggle_pause()
+			elif screen in ["title", "over", "win", "pause"] and b != "pause":
+				_tap()
+		else:
+			if fingers.get(event.index, "") == "stick":
+				stick = Vector2.ZERO
+			fingers.erase(event.index)
+	elif event is InputEventScreenDrag:
+		var cur: String = fingers.get(event.index, "")
+		if cur == "stick":
+			_stick_at(event.position)
+		else:
+			var b := _button_at(event.position)
+			if b.begins_with("fire"):
+				fingers[event.index] = b
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if screen in ["title", "over", "win", "pause"]:
+			_tap()
+	elif event is InputEventKey and event.pressed and not event.echo:
+		if event.physical_keycode == KEY_M:
+			muted = not muted
+			music.stream_paused = muted
+			_save()
+		elif event.physical_keycode == KEY_F11:
+			var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		match screen:
+			"play":
+				_toggle_pause()
+			"pause", "over", "win":
+				_to_title()
+			_:
+				get_tree().quit()
+	elif what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		if screen == "play":
+			_toggle_pause()
+
+
+func _tap() -> void:
+	match screen:
+		"title":
+			_start_game()
+		"pause":
+			_toggle_pause()
+		"over":
+			if over_t > 1.2:
+				_to_title()
+		"win":
+			if over_t > 2.0:
+				loop += 1
+				_begin_stage(0)
+				screen = "play"
+
+
+func _toggle_pause() -> void:
+	if screen == "play":
+		screen = "pause"
+		fingers.clear()
+		stick = Vector2.ZERO
+	elif screen == "pause":
+		screen = "play"
+
+
+func _stick_center() -> Vector2:
+	return Vector2(150, H - PANEL / 2.0)
+
+
+func _fire_buttons() -> Array:
+	var c := Vector2(W - 190, H - PANEL / 2.0 + 30)
+	return [c + Vector2(-112, -28), c + Vector2(0, -78), c + Vector2(112, -28)]
+
+
+func _button_at(p: Vector2) -> String:
+	if p.distance_to(Vector2(W - 44, 44)) < 40.0:
+		return "pause"
+	if not touch or p.y < field_h:
+		return ""
+	var fb := _fire_buttons()
+	for i in 3:
+		if p.distance_to(fb[i]) < 62.0:
+			return "fire%d" % i
+	if p.x < W * 0.5:
+		return "stick"
+	return ""
+
+
+func _stick_at(p: Vector2) -> void:
+	stick = ((p - _stick_center()) / 80.0).limit_length(1.0)
+	if stick.length() < 0.2:
+		stick = Vector2.ZERO
+
+
+func _move_input() -> Vector2:
+	var v := Vector2(Input.get_axis("left", "right"), Input.get_axis("up", "down"))
+	v += stick
+	return v.limit_length(1.0)
+
+
+func _fire_held(i: int) -> bool:
+	return Input.is_action_pressed("fire%d" % i) or fingers.values().has("fire%d" % i)
+
+
+# ------------------------------------------------------------------ flow
+
+func _process(delta: float) -> void:
+	var dt := minf(delta, 0.05)
+	t += dt
+	_fit()
+	if Input.is_action_just_pressed("pause") and screen in ["play", "pause"]:
+		_toggle_pause()
+	match screen:
+		"title":
+			dist += 30.0 * dt
+			if dist > STAGE_LEN:
+				dist = 0.0
+			_update_weeds(dt)
+			if Input.is_action_just_pressed("ok"):
+				_start_game()
+		"play":
+			_update_play(dt)
+		"pause":
+			if Input.is_action_just_pressed("ok"):
+				_toggle_pause()
+		"over", "win":
+			over_t += dt
+			_update_bullets(dt)
+			_update_bombs(dt)
+			if Input.is_action_just_pressed("ok"):
+				_tap()
+	if screen != "pause":
+		_update_parts(dt)
+		banner_t -= dt
+	shake = maxf(0.0, shake - dt * 2.5)
+	var tc: Color = STAGES[stage].tint
+	tint.color = tc
+	tint.position = Vector2(-40, -40)
+	tint.size = Vector2(W + 80, field_h + 40)
+	queue_redraw()
+	hud.queue_redraw()
+
+
+func _fit() -> void:
+	H = get_viewport_rect().size.y
+	field_h = H - (PANEL if touch else 0.0)
+
+
+func _view_top() -> float:
+	return -dist
+
+
+func _screen_y(wy: float) -> float:
+	return wy + dist
+
+
+func _to_title() -> void:
+	screen = "title"
+	loop = 0
+	enemies.clear()
+	ebul.clear()
+	pbul.clear()
+	bombs.clear()
+	boss = {}
+	_build_stage(0)
+	dist = 0.0
+
+
+func _new_player() -> void:
+	pl = {"pos": Vector2(W / 2.0, field_h - 150.0), "hp": 3, "inv": 0.0, "speed_lv": 0, "gun_lv": 0, "twin": false, "badge": 0.0,
+		"walk": 0.0, "fire_cd": 0.0, "aim": Vector2(0, -1), "flash": 0.0, "dead": false}
+
+
+func _start_game() -> void:
+	score = 0
+	loop = 0
+	new_best = false
+	_new_player()
+	_begin_stage(0)
+	screen = "play"
+	play("start")
+
+
+func _begin_stage(i: int) -> void:
+	stage = i
+	dist = 0.0
+	scroll = SCROLL
+	phase = "run"
+	enemies.clear()
+	pbul.clear()
+	ebul.clear()
+	bombs.clear()
+	pickups.clear()
+	decals.clear()
+	parts.clear()
+	boss = {}
+	_build_stage(i)
+	pl.pos = Vector2(W / 2.0, field_h - 150.0)
+	pl.inv = 1.5
+	banner = STAGES[i].name if loop == 0 else "%s  (ROUND %d)" % [STAGES[i].name, loop + 1]
+	banner_t = 3.0
+
+
+## Lays out a stage: the scenery on both sides, cover in the street and the timeline of attacks.
+func _build_stage(i: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1000 + i * 77 + loop * 13
+	props.clear()
+	decor.clear()
+	events.clear()
+	var st: Dictionary = STAGES[i]
+	var th: String = st.theme
+	var m: Array = st.margin
+	var end := -(STAGE_LEN + 2200.0)
+	if th == "town":
+		for side in 2:
+			var y := 1500.0
+			while y > end:
+				var length := rng.randf_range(170, 300)
+				decor.append({"kind": "building", "side": side, "y0": y - length, "y1": y, "roof": ROOFS[rng.randi() % ROOFS.size()],
+					"sign": SIGNS[rng.randi() % SIGNS.size()], "seed": rng.randf() * 100.0})
+				if rng.randf() < 0.5:
+					decor.append({"kind": "trough", "pos": Vector2(m[0] + 8.0 if side == 0 else W - m[1] - 8.0, y - length * 0.5 + 40.0)})
+				y -= length + rng.randf_range(16, 44)
+	elif th == "canyon":
+		var y := 1500.0
+		while y > end:
+			var side := rng.randi() % 2
+			var x := rng.randf_range(m[0] + 10, m[0] + 60) if side == 0 else rng.randf_range(W - m[1] - 60, W - m[1] - 10)
+			decor.append({"kind": "cactus" if rng.randf() < 0.6 else "bush", "pos": Vector2(x, y), "s": rng.randf_range(0.8, 1.3), "seed": rng.randf() * 50.0})
+			y -= rng.randf_range(90, 200)
+	else:
+		var y := 1500.0
+		while y > end:
+			var cars := rng.randi_range(2, 4)
+			for k in cars:
+				decor.append({"kind": "car", "y0": y - 150.0, "y1": y, "col": [Color("#8a3a2e"), Color("#5a3a2a"), Color("#3e5a48"), Color("#6a5a3a")][rng.randi() % 4]})
+				y -= 162.0
+			y -= rng.randf_range(260, 520)
+		y = 1500.0
+		while y > end:
+			decor.append({"kind": "pole", "pos": Vector2(W - 60.0, y)})
+			y -= 300.0
+	# cover and obstacles in the street (none on the first screen)
+	var y2 := field_h - 560.0
+	while y2 > -(STAGE_LEN + 300.0):
+		if rng.randf() < 0.55:
+			var x := rng.randf_range(m[0] + 40, W - m[1] - 40)
+			var n := rng.randi_range(1, 3)
+			for k in n:
+				var kind := "barrel" if rng.randf() < 0.55 else "crate"
+				props.append({"kind": kind, "pos": Vector2(clampf(x + k * 36.0 - (n - 1) * 18.0, m[0] + 20, W - m[1] - 20), y2 + rng.randf_range(-8, 8)),
+					"half": Vector2(16, 16), "hp": 3, "solid": true, "hit": 0.0, "seed": rng.randf() * 10.0})
+		elif th == "canyon" and rng.randf() < 0.5:
+			props.append({"kind": "rock", "pos": Vector2(rng.randf_range(m[0] + 40, W - m[1] - 40), y2), "half": Vector2(24, 20), "hp": -1, "solid": true, "hit": 0.0, "seed": rng.randf() * 10.0})
+		elif th == "town" and rng.randf() < 0.25:
+			props.append({"kind": "wagon", "pos": Vector2(rng.randf_range(m[0] + 50, W - m[1] - 50), y2), "half": Vector2(30, 62), "hp": -1, "solid": true, "hit": 0.0, "seed": 0.0})
+		y2 -= rng.randf_range(170, 280)
+	# the attacks
+	var groups: Dictionary = st.groups
+	var pool := []
+	for g in groups:
+		for k in groups[g]:
+			pool.append(g)
+	var d := 160.0
+	while d < STAGE_LEN - 250.0:
+		events.append([d, pool[rng.randi() % pool.size()]])
+		d += rng.randf_range(250, 400) / (1.0 + loop * 0.25)
+
+
+func _foe(kind: String, pos: Vector2) -> Dictionary:
+	var f: Dictionary = FOES[kind]
+	return {"kind": kind, "pos": pos, "hp": f.hp + (1 if loop > 1 else 0), "t": randf() * 5.0, "state": "walk", "st": 0.0, "target": pos,
+		"shots": 0, "walk": 0.0, "hit": 0.0, "fire": randf_range(0.6, 1.2), "aim": Vector2(0, 1)}
+
+
+func _post() -> Vector2:
+	var m: Array = STAGES[stage].margin
+	return Vector2(randf_range(m[0] + 40, W - m[1] - 40), randf_range(field_h * 0.06, field_h * 0.42) - dist)
+
+
+func _spawn_group(g: String) -> void:
+	var top := -dist - 40.0
+	var m: Array = STAGES[stage].margin
+	match g:
+		"outlaws":
+			for k in 2 + (1 if loop > 0 else 0):
+				var e := _foe("outlaw", Vector2(randf_range(m[0] + 30, W - m[1] - 30), top - k * 50.0))
+				e.target = _post()
+				enemies.append(e)
+		"flank":
+			for k in 2:
+				var e := _foe("outlaw", Vector2(-30.0 if k == 0 else W + 30.0, randf_range(field_h * 0.1, field_h * 0.35) - dist))
+				e.target = _post()
+				enemies.append(e)
+		"knives":
+			for k in 3:
+				var e := _foe("knife", Vector2(randf_range(m[0] + 30, W - m[1] - 30), top - k * 70.0))
+				enemies.append(e)
+		"riflemen":
+			for k in 2:
+				var x: float = m[0] - 12.0 if k == 0 else W - m[1] + 12.0
+				if STAGES[stage].theme == "rail" and k == 0:
+					x = 72.0
+				var e := _foe("rifleman", Vector2(x, top - 60.0 - k * 120.0))
+				e.state = "down"
+				e.st = randf_range(0.5, 1.5)
+				enemies.append(e)
+		"dynamite":
+			var e := _foe("dynamite", Vector2(randf_range(m[0] + 30, W - m[1] - 30), top))
+			e.target = _post()
+			enemies.append(e)
+			var o := _foe("outlaw", Vector2(randf_range(m[0] + 30, W - m[1] - 30), top - 60.0))
+			o.target = _post()
+			enemies.append(o)
+		"riders":
+			for k in randi_range(1, 2):
+				var e := _foe("rider", Vector2(randf_range(m[0] + 40, W - m[1] - 40), top - 60.0 - k * 160.0))
+				e.state = "ride"
+				enemies.append(e)
+
+
+# ------------------------------------------------------------------ updates
+
+func _update_play(dt: float) -> void:
+	match phase:
+		"run":
+			dist += scroll * dt
+			pl.pos.y -= scroll * dt
+			while not events.is_empty() and events[0][0] <= dist:
+				_spawn_group(events.pop_front()[1])
+			if dist >= STAGE_LEN:
+				phase = "poster"
+				phase_t = 3.0
+				play("boss")
+		"poster":
+			phase_t -= dt
+			if phase_t <= 0.0:
+				phase = "boss"
+				_spawn_boss()
+		"boss":
+			_update_boss(dt)
+		"clear":
+			phase_t -= dt
+			_update_boss(dt)
+			if phase_t <= 0.0:
+				if stage < STAGES.size() - 1:
+					_begin_stage(stage + 1)
+				else:
+					screen = "win"
+					over_t = 0.0
+					if score > best:
+						best = score
+						new_best = true
+						_save()
+	_update_player(dt)
+	_update_enemies(dt)
+	_update_bullets(dt)
+	_update_bombs(dt)
+	_update_pickups(dt)
+	_update_weeds(dt)
+	for p in props:
+		p.hit = maxf(0.0, p.hit - dt * 5.0)
+	var bottom := field_h - dist + 120.0
+	props = props.filter(func(p: Dictionary) -> bool: return p.pos.y < bottom and p.hp != 0)
+	decals = decals.filter(func(d: Dictionary) -> bool: return d.pos.y < bottom)
+
+
+func _update_player(dt: float) -> void:
+	if pl.dead:
+		return
+	var m: Array = STAGES[stage].margin
+	var mv := _move_input()
+	var spd: float = 210.0 + 45.0 * pl.speed_lv
+	pl.pos += mv * spd * dt
+	if mv.length() > 0.1:
+		pl.walk += dt * 11.0
+		if randf() < dt * 8.0:
+			_dust(pl.pos + Vector2(0, 14))
+	for p in props:
+		if p.solid:
+			pl.pos = _push_out(pl.pos, 15.0, p)
+	var sy := _screen_y(pl.pos.y)
+	pl.pos.x = clampf(pl.pos.x, m[0] + 16.0, W - m[1] - 16.0)
+	pl.pos.y = clampf(sy, field_h * 0.16, field_h - 36.0) - dist
+	pl.inv -= dt
+	pl.badge -= dt
+	pl.fire_cd -= dt
+	pl.flash = maxf(0.0, pl.flash - dt)
+	var fire := []
+	for i in 3:
+		if _fire_held(i):
+			fire.append(i)
+	if not fire.is_empty():
+		pl.aim = (DIRS[fire[0]] as Vector2) if fire.size() == 1 else Vector2(0, -1)
+		if pl.fire_cd <= 0.0:
+			_fire(fire)
+
+
+func _push_out(p: Vector2, r: float, prop: Dictionary) -> Vector2:
+	var half: Vector2 = prop.half
+	var c: Vector2 = prop.pos
+	var q := Vector2(clampf(p.x, c.x - half.x, c.x + half.x), clampf(p.y, c.y - half.y, c.y + half.y))
+	var d := p - q
+	if d.length() >= r:
+		return p
+	if d.length() < 0.01:
+		return Vector2(p.x, c.y + half.y + r)
+	return q + d.normalized() * r
+
+
+func _fire(dirs: Array) -> void:
+	for i in dirs:
+		var d: Vector2 = DIRS[i]
+		var origin: Vector2 = pl.pos + Vector2(d.x * 14.0 + 4.0, -20.0)
+		var offs := [-7.0, 7.0] if pl.twin else [0.0]
+		for o in offs:
+			pbul.append({"pos": origin + d.orthogonal() * o, "vel": d * BULLET_SPEED, "life": (560.0 + 150.0 * pl.gun_lv) / BULLET_SPEED})
+	pl.fire_cd = 0.09 if pl.badge > 0.0 else 0.17
+	pl.flash = 0.07
+	play("shot", -4.0)
+
+
+func _hurt_player() -> void:
+	if pl.inv > 0.0 or pl.badge > 0.0 or pl.dead or screen != "play":
+		return
+	pl.hp -= 1
+	pl.inv = 1.6
+	pl.twin = false
+	shake = 0.8
+	play("hurt")
+	_burst(pl.pos, Color("#ff6b6b"), 14, "spark")
+	if pl.hp <= 0:
+		pl.dead = true
+		_burst(pl.pos, Color("#d8c39a"), 20, "debris")
+		_hat(pl.pos, LOOKS.player.hat)
+		screen = "over"
+		over_t = 0.0
+		if score > best:
+			best = score
+			new_best = true
+			_save()
+		play("over")
+
+
+func _update_enemies(dt: float) -> void:
+	var m: Array = STAGES[stage].margin
+	var speed_k := 1.0 + loop * 0.15
+	for e in enemies:
+		e.t += dt
+		e.hit = maxf(0.0, e.hit - dt * 6.0)
+		if e.state == "dying":
+			e.st -= dt
+			if e.st <= 0.0:
+				e.state = "gone"
+			continue
+		var to_pl: Vector2 = (pl.pos - e.pos).normalized()
+		e.aim = to_pl
+		match e.kind:
+			"outlaw", "dynamite":
+				if e.state == "walk" or e.state == "leave":
+					var to: Vector2 = e.target - e.pos
+					if to.length() < 6.0:
+						if e.state == "leave":
+							e.state = "gone"
+						else:
+							e.state = "aim"
+							e.st = 0.6 if e.kind == "outlaw" else 0.9
+					else:
+						e.pos += to.normalized() * 95.0 * dt
+						e.walk += dt * 9.0
+				elif e.state == "aim":
+					e.st -= dt
+					if e.st <= 0.0:
+						if e.kind == "outlaw":
+							_enemy_shot(e.pos + to_pl * 22.0, to_pl, 290.0 * speed_k, "ball")
+						else:
+							_throw_bomb(e.pos, pl.pos + Vector2(randf_range(-30, 30), randf_range(-30, 30)))
+						e.shots += 1
+						if e.shots >= (3 if e.kind == "outlaw" else 2):
+							e.state = "leave"
+							e.target = Vector2(-60.0 if e.pos.x < W / 2.0 else W + 60.0, e.pos.y + 40.0)
+						else:
+							e.state = "walk"
+							e.target = _post()
+			"knife":
+				if e.state == "walk":
+					var dir: Vector2 = (to_pl + Vector2(sin(e.t * 6.0) * 0.7, 0)).normalized()
+					e.pos += dir * 175.0 * speed_k * dt
+					e.walk += dt * 13.0
+					if (pl.pos - e.pos).length() < 190.0:
+						_enemy_shot(e.pos + to_pl * 18.0, to_pl, 400.0 * speed_k, "knife")
+						play("throw")
+						e.state = "leave"
+						e.target = Vector2(-60.0 if e.pos.x > W / 2.0 else W + 60.0, e.pos.y - 80.0)
+				else:
+					var to: Vector2 = e.target - e.pos
+					e.pos += to.normalized() * 200.0 * dt
+					e.walk += dt * 13.0
+					if to.length() < 10.0:
+						e.state = "gone"
+			"rifleman":
+				e.st -= dt
+				if e.state == "down" and e.st <= 0.0 and _screen_y(e.pos.y) > 40.0:
+					e.state = "up"
+					e.st = 1.4
+					e.shots = 0
+				elif e.state == "up":
+					if (e.shots == 0 and e.st < 1.0) or (e.shots == 1 and e.st < 0.5):
+						_enemy_shot(e.pos + to_pl * 22.0, to_pl, 330.0 * speed_k, "ball")
+						e.shots += 1
+					if e.st <= 0.0:
+						e.state = "down"
+						e.st = randf_range(1.0, 1.8)
+			"rider":
+				e.pos.y += 190.0 * speed_k * dt
+				e.pos.x += sin(e.t * 1.5) * 40.0 * dt
+				e.pos.x = clampf(e.pos.x, m[0] + 30, W - m[1] - 30)
+				e.fire -= dt
+				if e.fire <= 0.0 and e.pos.y < pl.pos.y - 60.0:
+					e.fire = 0.9
+					_enemy_shot(e.pos + to_pl * 30.0, to_pl, 320.0 * speed_k, "ball")
+		# touching an outlaw hurts
+		if e.state != "dying" and (pl.pos - e.pos).length() < FOES[e.kind].r + 12.0 and e.kind != "rifleman":
+			_hurt_player()
+	var bottom := field_h - dist + 90.0
+	enemies = enemies.filter(func(e: Dictionary) -> bool: return e.state != "gone" and e.pos.y < bottom)
+
+
+func _enemy_shot(p: Vector2, dir: Vector2, speed: float, kind: String) -> void:
+	ebul.append({"pos": p, "vel": dir * speed, "kind": kind, "rot": 0.0})
+	if kind != "knife" and kind != "card":
+		play("eshot", -6.0)
+
+
+func _throw_bomb(from: Vector2, to: Vector2) -> void:
+	var m: Array = STAGES[stage].margin
+	to.x = clampf(to.x, m[0], W - m[1])
+	bombs.append({"from": from, "to": to, "t": 0.0, "dur": 1.15})
+	play("throw")
+
+
+func _kill(e: Dictionary) -> void:
+	e.state = "dying"
+	e.st = 0.6
+	score += FOES[e.kind].score
+	_text(e.pos + Vector2(0, -30), "+%d" % FOES[e.kind].score, Color("#fff1c1"))
+	_hat(e.pos, LOOKS[e.kind].hat)
+	_burst(e.pos, Color("#d6b07a"), 8, "dust")
+	play("down")
+	if randf() < 0.1:
+		pickups.append({"kind": "coin", "pos": e.pos, "t": 0.0})
+
+
+func _update_bullets(dt: float) -> void:
+	var top := -dist - 40.0
+	var bottom := field_h - dist + 40.0
+	for b in pbul:
+		b.pos += b.vel * dt
+		b.life -= dt
+		if b.pos.y < top or b.pos.x < -20 or b.pos.x > W + 20:
+			b.life = 0.0
+		for p in props:
+			if b.life > 0.0 and p.solid and absf(b.pos.x - p.pos.x) < p.half.x and absf(b.pos.y - p.pos.y) < p.half.y:
+				b.life = 0.0
+				_burst(b.pos, Color("#f2d49b"), 4, "spark")
+				if p.hp > 0:
+					p.hp -= 1
+					p.hit = 1.0
+					play("thud", -8.0)
+					if p.hp == 0:
+						_break_prop(p)
+		for e in enemies:
+			if b.life <= 0.0 or e.state == "dying" or (e.kind == "rifleman" and e.state != "up"):
+				continue
+			if (b.pos - e.pos).length() < FOES[e.kind].r:
+				b.life = 0.0
+				e.hp -= 1
+				e.hit = 1.0
+				_burst(b.pos, Color("#ffe8a3"), 5, "spark")
+				if e.hp <= 0:
+					_kill(e)
+				else:
+					play("hit", -6.0)
+		for w in weeds:
+			if b.life > 0.0 and (b.pos - w.pos).length() < 18.0:
+				b.life = 0.0
+				w.dead = true
+				score += 50
+				_text(w.pos, "+50", Color("#fff1c1"))
+				_burst(w.pos, Color("#a3824f"), 12, "debris")
+		if b.life > 0.0 and not boss.is_empty() and boss.state == "fight":
+			if (b.pos - boss.pos).length() < BOSSES[boss.key].r:
+				b.life = 0.0
+				boss.hp -= 1.0
+				boss.hit = 1.0
+				_burst(b.pos, Color("#ffe8a3"), 5, "spark")
+				play("hit", -8.0)
+				if boss.hp <= 0.0:
+					_boss_down()
+	pbul = pbul.filter(func(b: Dictionary) -> bool: return b.life > 0.0)
+	for b in ebul:
+		b.pos += b.vel * dt
+		b.rot += dt * 14.0
+		if (b.pos - pl.pos).length() < 13.0 and not pl.dead:
+			b.dead = true
+			_hurt_player()
+		for p in props:
+			if p.solid and absf(b.pos.x - p.pos.x) < p.half.x and absf(b.pos.y - p.pos.y) < p.half.y:
+				b.dead = true
+				_burst(b.pos, Color("#f2d49b"), 3, "spark")
+		if b.pos.y < top - 40 or b.pos.y > bottom or b.pos.x < -30 or b.pos.x > W + 30:
+			b.dead = true
+	ebul = ebul.filter(func(b: Dictionary) -> bool: return not b.get("dead", false))
+
+
+func _break_prop(p: Dictionary) -> void:
+	score += 50
+	_burst(p.pos, Color("#9a6237") if p.kind == "barrel" else Color("#b98a52"), 16, "debris")
+	_burst(p.pos, Color(0.8, 0.75, 0.65, 0.6), 6, "smoke")
+	play("thud")
+	var r := randf()
+	var kind := "coin"
+	if r < 0.14:
+		kind = "heart"
+	elif r < 0.30:
+		kind = "boots"
+	elif r < 0.46:
+		kind = "rifle"
+	elif r < 0.58:
+		kind = "twin"
+	elif r < 0.66:
+		kind = "badge"
+	pickups.append({"kind": kind, "pos": p.pos, "t": 0.0})
+
+
+func _update_bombs(dt: float) -> void:
+	for b in bombs:
+		b.t += dt
+		if b.t >= b.dur:
+			b.dead = true
+			_explode(b.to, 70.0)
+	bombs = bombs.filter(func(b: Dictionary) -> bool: return not b.get("dead", false))
+
+
+func _explode(p: Vector2, r: float) -> void:
+	play("boom")
+	shake = maxf(shake, 0.7)
+	_burst(p, Color("#ffb347"), 18, "spark")
+	_burst(p, Color(0.35, 0.3, 0.3, 0.7), 10, "smoke")
+	_burst(p, Color("#6b4a32"), 10, "debris")
+	parts.append({"kind": "ring", "p": p, "v": Vector2.ZERO, "life": 0.4, "max": 0.4, "col": Color("#ffe8a3"), "s": r, "rot": 0.0, "rv": 0.0})
+	decals.append({"pos": p, "r": r * 0.6, "seed": randf() * 10.0})
+	if (pl.pos - p).length() < r:
+		_hurt_player()
+	for q in props:
+		if q.hp > 0 and (q.pos - p).length() < r + 16.0:
+			q.hp = 0
+			_break_prop(q)
+
+
+func _update_pickups(dt: float) -> void:
+	for p in pickups:
+		p.t += dt
+		if (p.pos - pl.pos).length() < 34.0 and not pl.dead:
+			p.dead = true
+			var info: Dictionary = PICKS[p.kind]
+			match p.kind:
+				"coin":
+					score += 200
+				"heart":
+					pl.hp = mini(pl.hp + 1, 5)
+				"boots":
+					pl.speed_lv = mini(pl.speed_lv + 1, 3)
+				"rifle":
+					pl.gun_lv = mini(pl.gun_lv + 1, 3)
+				"twin":
+					pl.twin = true
+				"badge":
+					pl.badge = 8.0
+			_text(p.pos + Vector2(0, -24), info.label, info.col)
+			_burst(p.pos, info.col, 10, "spark")
+			play("pick" if p.kind == "coin" else "power")
+	var bottom := field_h - dist + 40.0
+	pickups = pickups.filter(func(p: Dictionary) -> bool: return not p.get("dead", false) and p.pos.y < bottom and p.t < 14.0)
+
+
+func _update_weeds(dt: float) -> void:
+	weed_t -= dt
+	if weed_t <= 0.0:
+		weed_t = randf_range(5.0, 11.0)
+		var d := 1.0 if randf() < 0.5 else -1.0
+		weeds.append({"pos": Vector2(-30.0 if d > 0 else W + 30.0, randf_range(field_h * 0.1, field_h * 0.7) - dist), "v": d * randf_range(110, 190), "rot": 0.0, "t": 0.0})
+	for w in weeds:
+		w.t += dt
+		w.pos.x += w.v * dt
+		w.rot += w.v * dt / 14.0
+		if w.pos.x < -60 or w.pos.x > W + 60:
+			w.dead = true
+	weeds = weeds.filter(func(w: Dictionary) -> bool: return not w.get("dead", false))
+
+
+# ------------------------------------------------------------------ bosses
+
+func _spawn_boss() -> void:
+	var key: String = STAGES[stage].boss
+	var b: Dictionary = BOSSES[key]
+	var hp: float = b.hp * (1.0 + 0.35 * loop)
+	boss = {"key": key, "pos": Vector2(W / 2.0, -dist - 120.0), "hp": hp, "max": hp, "t": 0.0, "st": 0.0, "state": "enter",
+		"fire": 1.5, "fire2": 4.0, "hit": 0.0, "ang": 0.0, "sweep": 0.0, "down_t": 0.0}
+	for e in enemies:
+		if e.state != "dying":
+			e.state = "leave" if e.kind in ["outlaw", "dynamite", "knife"] else e.state
+			e.target = Vector2(-80.0 if e.pos.x < W / 2.0 else W + 80.0, e.pos.y)
+
+
+func _update_boss(dt: float) -> void:
+	if boss.is_empty():
+		return
+	var b := boss
+	var info: Dictionary = BOSSES[b.key]
+	var m: Array = STAGES[stage].margin
+	var k := 1.0 + loop * 0.2
+	b.t += dt
+	b.hit = maxf(0.0, b.hit - dt * 6.0)
+	var home := field_h * float(info.y) - dist
+	if b.state == "enter":
+		b.pos.y = move_toward(b.pos.y, home, 120.0 * dt)
+		if absf(b.pos.y - home) < 1.0:
+			b.state = "fight"
+		return
+	if b.state == "dead":
+		b.down_t += dt
+		if fmod(b.down_t, 0.15) < dt and b.down_t < 1.6:
+			_explode_fx(b.pos + Vector2(randf_range(-50, 50), randf_range(-40, 40)))
+		return
+	var to_pl: Vector2 = (pl.pos - b.pos).normalized()
+	var span := W / 2.0 - maxf(m[0], m[1]) - 60.0
+	b.fire -= dt
+	b.fire2 -= dt
+	match b.key:
+		"mae":
+			b.pos.x = W / 2.0 + sin(b.t * 0.9) * span
+			if b.fire <= 0.0:
+				b.fire = 1.4 / k
+				for i in 5:
+					_enemy_shot(b.pos + Vector2(0, 30), to_pl.rotated((i - 2) * 0.2), 270.0 * k, "card")
+				play("throw")
+			if b.fire2 <= 0.0:
+				b.fire2 = 5.5
+				for i in 16:
+					_enemy_shot(b.pos, Vector2.RIGHT.rotated(TAU * i / 16.0 + b.t), 200.0 * k, "card")
+				play("throw")
+		"jack":
+			b.pos.x = move_toward(b.pos.x, clampf(pl.pos.x, W / 2.0 - span, W / 2.0 + span), 45.0 * dt)
+			b.sweep += dt
+			var cycle := fmod(b.sweep, 4.0)
+			if cycle < 2.4:
+				b.ang = PI / 2.0 + sin(cycle * 2.6) * 0.95
+				if b.fire <= 0.0:
+					b.fire = 0.075 / k
+					_enemy_shot(b.pos + Vector2.RIGHT.rotated(b.ang) * 50.0, Vector2.RIGHT.rotated(b.ang), 330.0 * k, "ball")
+			else:
+				b.ang = lerp_angle(b.ang, to_pl.angle(), dt * 4.0)
+			if b.hp < b.max * 0.5 and b.fire2 <= 0.0:
+				b.fire2 = 2.2
+				for i in 3:
+					_throw_bomb(b.pos, pl.pos + Vector2((i - 1) * 90.0, randf_range(-20, 20)))
+		"conductor":
+			b.pos.x = W / 2.0 + sin(b.t * 1.3) * (span + 30.0)
+			if b.fire <= 0.0:
+				b.fire = 1.1 / k
+				for i in 3:
+					_enemy_shot(b.pos + Vector2(0, 30) + to_pl * i * 14.0, to_pl.rotated((i - 1) * 0.08), 340.0 * k, "ball")
+			if b.fire2 <= 0.0:
+				b.fire2 = 2.6 / k
+				for i in 3:
+					_throw_bomb(b.pos, pl.pos + Vector2((i - 1) * 100.0, randf_range(-40, 40)))
+	if (pl.pos - b.pos).length() < info.r + 14.0:
+		_hurt_player()
+
+
+func _explode_fx(p: Vector2) -> void:
+	play("boom", -4.0)
+	shake = maxf(shake, 0.5)
+	_burst(p, Color("#ffb347"), 12, "spark")
+	_burst(p, Color(0.35, 0.3, 0.3, 0.7), 6, "smoke")
+	parts.append({"kind": "ring", "p": p, "v": Vector2.ZERO, "life": 0.35, "max": 0.35, "col": Color("#ffe8a3"), "s": 50.0, "rot": 0.0, "rv": 0.0})
+
+
+func _boss_down() -> void:
+	var info: Dictionary = BOSSES[boss.key]
+	boss.state = "dead"
+	var bounty: int = info.bounty * (loop + 1)
+	score += bounty
+	banner = "BOUNTY  $%d" % bounty
+	banner_t = 3.5
+	phase = "clear"
+	phase_t = 4.5
+	ebul.clear()
+	bombs.clear()
+	play("clear")
+
+
+# ------------------------------------------------------------------ particles
+
+func _burst(p: Vector2, col: Color, n: int, kind: String) -> void:
+	for i in n:
+		var ang := randf() * TAU
+		var sp := randf_range(60, 260)
+		var life := randf_range(0.3, 0.7)
+		if kind == "smoke":
+			sp = randf_range(10, 50)
+			life = randf_range(0.8, 1.4)
+		elif kind == "debris":
+			life = randf_range(0.6, 1.1)
+		parts.append({"kind": kind, "p": p, "v": Vector2(cos(ang), sin(ang)) * sp, "life": life, "max": life, "col": col,
+			"s": randf_range(2.5, 6.0) if kind != "smoke" else randf_range(10, 20), "rot": randf() * TAU, "rv": randf_range(-12, 12)})
+
+
+func _dust(p: Vector2) -> void:
+	parts.append({"kind": "smoke", "p": p + Vector2(randf_range(-6, 6), 0), "v": Vector2(randf_range(-15, 15), randf_range(5, 20)), "life": 0.5, "max": 0.5,
+		"col": Color(0.85, 0.75, 0.6, 0.35), "s": 6.0, "rot": 0.0, "rv": 0.0})
+
+
+func _hat(p: Vector2, col: Color) -> void:
+	parts.append({"kind": "hat", "p": p, "v": Vector2(randf_range(-80, 80), randf_range(-160, -90)), "life": 0.9, "max": 0.9, "col": col, "s": 1.0, "rot": 0.0, "rv": randf_range(-9, 9)})
+
+
+func _text(p: Vector2, s: String, col: Color) -> void:
+	parts.append({"kind": "text", "p": p, "v": Vector2(0, -45), "life": 1.0, "max": 1.0, "col": col, "s": 0.0, "rot": 0.0, "rv": 0.0, "text": s})
+
+
+func _update_parts(dt: float) -> void:
+	for q in parts:
+		q.life -= dt
+		var v: Vector2 = q.v
+		match q.kind:
+			"spark", "debris", "dust":
+				v *= pow(0.02, dt)
+			"smoke":
+				v *= pow(0.3, dt)
+				q.s += dt * 14.0
+			"hat":
+				v *= pow(0.25, dt)
+		q.v = v
+		q.p += v * dt
+		q.rot += q.rv * dt
+	parts = parts.filter(func(q: Dictionary) -> bool: return q.life > 0.0)
+
+
+# ------------------------------------------------------------------ drawing the world
+
+func _draw() -> void:
+	var sh := Vector2(randf_range(-1, 1), randf_range(-1, 1)) * shake * 9.0
+	wo = Vector2(0, dist) + sh
+	draw_set_transform(wo, 0.0, Vector2.ONE)
+	_draw_ground()
+	var sd: Vector2 = STAGES[stage].shadow
+	for d in decals:
+		Art.ellipse(self, d.pos, d.r * 1.2, d.r, Color(0.15, 0.1, 0.08, 0.45))
+		Art.ellipse(self, d.pos, d.r * 0.7, d.r * 0.55, Color(0.08, 0.05, 0.05, 0.4))
+	_draw_decor(sd)
+	var top := -dist - 140.0
+	var bottom := field_h - dist + 140.0
+	for p in props:
+		if p.pos.y < top or p.pos.y > bottom:
+			continue
+		match p.kind:
+			"barrel":
+				Art.shadow(self, p.pos, 17, 14, sd)
+				Art.barrel(self, p.pos, p.hit)
+			"crate":
+				draw_rect(Rect2(p.pos - Vector2(17, 17) + sd, Vector2(34, 34)), Art.SHADOW)
+				Art.crate(self, p.pos, p.hit)
+			"rock":
+				Art.shadow(self, p.pos, 28, 20, sd)
+				Art.rock(self, p.pos, 26.0, p.seed, Color("#a0705a"))
+			"wagon":
+				draw_rect(Rect2(p.pos - Vector2(32, 62) + sd, Vector2(64, 124)), Art.SHADOW)
+				Art.wagon(self, p.pos, p.hit)
+	for p in pickups:
+		_draw_pickup(p)
+	for w in weeds:
+		Art.shadow(self, w.pos + Vector2(0, 12), 14, 5, sd * 0.5)
+		Art.tumbleweed(self, w.pos - Vector2(0, absf(sin(w.t * 5.0)) * 10.0), w.rot, 15.0)
+	for e in enemies:
+		_draw_foe(e, sd)
+	if not boss.is_empty():
+		_draw_boss(sd)
+	if screen != "title" and not pl.dead:
+		if not (pl.inv > 0.0 and fmod(t, 0.14) < 0.07):
+			Art.shadow(self, pl.pos + Vector2(0, 6), 16, 10, sd)
+			if pl.badge > 0.0:
+				draw_circle(pl.pos, 30.0 + sin(t * 10.0) * 3.0, Color(1, 0.9, 0.4, 0.25))
+			Art.gunslinger(self, pl.pos, Vector2(0, -1), pl.aim, pl.walk, LOOKS.player, 1.4, pl.flash)
+	for b in bombs:
+		var k: float = b.t / b.dur
+		var p: Vector2 = (b.from as Vector2).lerp(b.to, k)
+		var hgt := sin(k * PI) * 130.0
+		var pulse := 0.5 + 0.5 * sin(t * 18.0)
+		draw_arc(b.to, 26.0 + pulse * 6.0, 0, TAU, 28, Color(1, 0.25, 0.2, 0.7), 3.0, true)
+		Art.ellipse(self, b.to, 26.0, 26.0, Color(1, 0.2, 0.1, 0.12 + pulse * 0.1))
+		Art.shadow(self, p, 6, 3, Vector2.ZERO)
+		var bp := p - Vector2(0, hgt)
+		draw_set_transform(wo + bp, b.t * 12.0, Vector2.ONE)
+		draw_rect(Rect2(-4, -11, 8, 22), Color("#c0392b"))
+		draw_rect(Rect2(-4, -4, 8, 3), Color("#e9d6a8"))
+		draw_circle(Vector2(0, -13), 3.0 + pulse * 2.0, Color("#ffd166"))
+		draw_set_transform(wo, 0.0, Vector2.ONE)
+	for b in pbul:
+		var d: Vector2 = (b.vel as Vector2).normalized()
+		draw_line(b.pos - d * 22.0, b.pos, Color(1, 0.9, 0.5, 0.35), 4.0, true)
+		draw_line(b.pos - d * 9.0, b.pos, Color("#fff4c2"), 3.0, true)
+	for b in ebul:
+		_draw_ebullet(b)
+	_draw_parts()
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_ground() -> void:
+	var st: Dictionary = STAGES[stage]
+	var g: Color = st.ground
+	var g2: Color = st.ground2
+	var top := -dist - 40.0
+	var bottom := field_h - dist + 40.0
+	draw_rect(Rect2(-40, top, W + 80, bottom - top), g)
+	# patches, pebbles and ruts that stay put as the ground scrolls
+	var row := int(floor(top / 70.0))
+	while row * 70.0 < bottom:
+		for j in 3:
+			var hsh := Art.hash1(row * 3.0 + j + stage * 31.0)
+			var p := Vector2(hsh * W, row * 70.0 + Art.hash1(row * 7.0 + j) * 70.0)
+			Art.ellipse(self, p, 40.0 + 30.0 * hsh, 18.0 + 10.0 * hsh, Color(g2, 0.45))
+			draw_circle(p + Vector2(30, 20), 2.5, g2.darkened(0.25))
+			draw_circle(p + Vector2(-40, -10), 1.8, g.lightened(0.2))
+		row += 1
+	var ruts := [W / 2.0 - 70.0, W / 2.0 - 40.0, W / 2.0 + 45.0, W / 2.0 + 75.0]
+	for rx in ruts:
+		var pts := PackedVector2Array()
+		var y := top
+		while y < bottom:
+			pts.append(Vector2(rx + sin(y * 0.008) * 10.0, y))
+			y += 30.0
+		draw_polyline(pts, Color(g2.darkened(0.15), 0.5), 4.0, true)
+	var m: Array = st.margin
+	match st.theme:
+		"town":
+			for side in 2:
+				var x0: float = m[0] - 34.0 if side == 0 else W - m[1]
+				draw_rect(Rect2(x0, top, 34, bottom - top), Color("#8a6440"))
+				var y := floorf(top / 11.0) * 11.0
+				while y < bottom:
+					draw_line(Vector2(x0, y), Vector2(x0 + 34, y), Color("#6b4a2e"), 1.5)
+					y += 11.0
+				draw_line(Vector2(x0 + (34.0 if side == 0 else 0.0), top), Vector2(x0 + (34.0 if side == 0 else 0.0), bottom), Color("#4a3220"), 3.0)
+		"canyon":
+			for side in 2:
+				_draw_wall(side, top, bottom)
+		"rail":
+			draw_rect(Rect2(0, top, 140, bottom - top), Color("#8a7a6a"))
+			var y := floorf(top / 26.0) * 26.0
+			while y < bottom:
+				draw_rect(Rect2(6, y, 130, 9), Color("#5a3a26"))
+				y += 26.0
+			for rx in [16.0, 60.0, 82.0, 126.0]:
+				draw_line(Vector2(rx, top), Vector2(rx, bottom), Color("#3a3a42"), 5.0)
+				draw_line(Vector2(rx - 1, top), Vector2(rx - 1, bottom), Color("#9aa0aa"), 1.5)
+			draw_rect(Rect2(W - m[1] + 8, top, m[1], bottom - top), Color("#7a5a3e"))
+			var y2 := floorf(top / 14.0) * 14.0
+			while y2 < bottom:
+				draw_line(Vector2(W - m[1] + 8, y2), Vector2(W, y2), Color("#5a4028"), 1.5)
+				y2 += 14.0
+			draw_line(Vector2(W - m[1] + 8, top), Vector2(W - m[1] + 8, bottom), Color("#3a2818"), 4.0)
+
+
+func _wall_x(side: int, y: float) -> float:
+	var s := 3.0 + side * 7.0
+	return 66.0 + 26.0 * sin(y * 0.004 + s) + 14.0 * sin(y * 0.011 + s * 2.0) + 6.0 * sin(y * 0.03 + s)
+
+
+func _draw_wall(side: int, top: float, bottom: float) -> void:
+	var cols := [Color("#7a3a26"), Color("#9c4f32"), Color("#c06a42"), Color("#d98a5a")]
+	var insets := [0.0, 14.0, 28.0, 44.0]
+	var shade := PackedVector2Array()
+	for layer in 4:
+		var pts := PackedVector2Array()
+		var y := top
+		while y <= bottom + 24.0:
+			var x: float = _wall_x(side, y) - insets[layer]
+			pts.append(Vector2(x if side == 0 else W - x, y))
+			y += 24.0
+		if layer == 0:
+			for p in pts:
+				shade.append(p + Vector2(18.0 if side == 0 else -6.0, 0))
+		var edge := -60.0 if side == 0 else W + 60.0
+		pts.append(Vector2(edge, bottom + 30.0))
+		pts.append(Vector2(edge, top - 30.0))
+		if layer == 0:
+			var sp := shade.duplicate()
+			sp.append(Vector2(edge, bottom + 30.0))
+			sp.append(Vector2(edge, top - 30.0))
+			draw_colored_polygon(sp, Color(0.25, 0.08, 0.05, 0.25))
+		draw_colored_polygon(pts, cols[layer])
+
+
+func _draw_decor(sd: Vector2) -> void:
+	var top := -dist - 340.0
+	var bottom := field_h - dist + 340.0
+	var m: Array = STAGES[stage].margin
+	for d in decor:
+		match d.kind:
+			"building":
+				if d.y1 < top or d.y0 > bottom:
+					continue
+				var edge: float = m[0] - 34.0 if d.side == 0 else W - m[1] + 34.0
+				if d.side == 0:
+					draw_rect(Rect2(edge, d.y0 + 6, 16, d.y1 - d.y0 - 4), Color(0.1, 0.05, 0.05, 0.22))
+				Art.building(self, d.side, edge, d.y0, d.y1, d.roof, d.sign, d.seed, font, wo)
+			"trough":
+				if d.pos.y < top or d.pos.y > bottom:
+					continue
+				draw_rect(Rect2(d.pos - Vector2(8, 26), Vector2(16, 52)), Color("#5a3a22"))
+				draw_rect(Rect2(d.pos - Vector2(5, 23), Vector2(10, 46)), Color("#4f86b8"))
+			"cactus", "bush":
+				if d.pos.y < top or d.pos.y > bottom:
+					continue
+				Art.shadow(self, d.pos, 12 * d.s, 9 * d.s, sd)
+				if d.kind == "cactus":
+					Art.cactus(self, d.pos, d.s, d.seed)
+				else:
+					Art.tumbleweed(self, d.pos, d.seed, 12.0 * d.s)
+			"car":
+				if d.y1 < top or d.y0 > bottom:
+					continue
+				draw_rect(Rect2(40 - 30 + sd.x, d.y0 + sd.y, 60, d.y1 - d.y0), Art.SHADOW)
+				Art.freight_car(self, 38.0, d.y0, d.y1, d.col)
+			"pole":
+				if d.pos.y < top or d.pos.y > bottom:
+					continue
+				draw_line(d.pos + sd * 3.0, d.pos + sd * 3.0 + Vector2(40, 10), Color(0, 0, 0, 0.15), 3.0)
+				draw_circle(d.pos, 6.0, Color("#4a3220"))
+				draw_line(d.pos - Vector2(18, 0), d.pos + Vector2(18, 0), Color("#4a3220"), 4.0)
+				for wx in [-14.0, 14.0]:
+					draw_line(d.pos + Vector2(wx, 0), d.pos + Vector2(wx, -300), Color(0.15, 0.12, 0.12, 0.55), 1.0, true)
+
+
+func _draw_foe(e: Dictionary, sd: Vector2) -> void:
+	var white: float = e.hit
+	var p: Vector2 = e.pos
+	if e.state == "dying":
+		var k: float = e.st / 0.6
+		draw_set_transform(wo + p, (1.0 - k) * 1.4, Vector2.ONE * (0.8 + 0.2 * k))
+		Art.gunslinger(self, Vector2.ZERO, Vector2(0, 1), Vector2(0.6, 0.8), 0.0, LOOKS[e.kind], 1.15, 0.0, 0.6 * (1.0 - k))
+		draw_set_transform(wo, 0.0, Vector2.ONE)
+		return
+	match e.kind:
+		"rider":
+			Art.shadow(self, p + Vector2(0, 6), 18, 34, sd)
+			Art.horse(self, p, e.t, Color("#7a4a2e"), white)
+			Art.gunslinger(self, p + Vector2(0, -2), Vector2(0, 1), e.aim, 0.0, LOOKS.rider, 1.05, 0.0, white)
+		"rifleman":
+			var hidden: bool = e.state == "down"
+			var cover := p + Vector2(0, 16)
+			if hidden:
+				Art.shadow(self, cover, 18, 8, sd)
+				draw_circle(p + Vector2(0, 4), 12.0, LOOKS.rifleman.hat.darkened(0.2))
+				draw_circle(p + Vector2(-1, 3), 9.0, LOOKS.rifleman.hat)
+			else:
+				Art.shadow(self, p + Vector2(0, 6), 15, 10, sd)
+				Art.gunslinger(self, p, Vector2(0, 1), e.aim, 0.0, LOOKS.rifleman, 1.15, 0.12 if e.st > 0.9 and e.st < 1.0 else 0.0, white)
+			draw_rect(Rect2(cover - Vector2(22, 7), Vector2(44, 14)), Color("#6b4a2e"))
+			draw_rect(Rect2(cover - Vector2(20, 5), Vector2(40, 6)), Color("#8a6440"))
+		_:
+			Art.shadow(self, p + Vector2(0, 6), 15, 10, sd)
+			var aim: Vector2 = e.aim
+			var walking: bool = e.state != "aim"
+			var flash := 0.06 if e.state == "aim" and e.st < 0.08 else 0.0
+			if e.kind == "knife":
+				aim = Vector2(aim.x * 0.4, 1).normalized()
+			Art.gunslinger(self, p, Vector2(0, 1), aim, e.walk if walking else 0.0, LOOKS[e.kind], 1.3, flash, white)
+			if e.kind == "dynamite" and e.state == "aim":
+				draw_rect(Rect2(p + Vector2(14, -6), Vector2(6, 14)), Color("#c0392b"))
+				draw_circle(p + Vector2(17, -8), 2.5 + sin(t * 20.0), Color("#ffd166"))
+
+
+func _draw_boss(sd: Vector2) -> void:
+	var b := boss
+	var p: Vector2 = b.pos
+	var white: float = b.hit * 0.8
+	var fade := 1.0
+	if b.state == "dead":
+		fade = clampf(1.0 - b.down_t / 1.6, 0.0, 1.0)
+		if fade <= 0.0:
+			return
+		p += Vector2(randf_range(-3, 3), randf_range(-3, 3))
+	match b.key:
+		"mae":
+			Art.shadow(self, p + Vector2(0, 10), 40, 26, sd)
+			Art.ellipse(self, p + Vector2(0, 6), 34, 26, Color("#5a2a6a").lerp(Color.WHITE, white))
+			Art.ellipse(self, p + Vector2(-2, 4), 30, 22, Color("#7a3a8e").lerp(Color.WHITE, white))
+			for i in 5:
+				var a := PI / 2 + (i - 2) * 0.3
+				draw_set_transform(wo + p + Vector2(cos(a), sin(a)) * 30.0, a, Vector2.ONE)
+				draw_rect(Rect2(-6, -9, 12, 18), Color.WHITE)
+				draw_rect(Rect2(-6, -9, 12, 18), Color("#b7322c"), false, 1.5)
+			draw_set_transform(wo, 0.0, Vector2.ONE)
+			Art.gunslinger(self, p, Vector2(0, 1), (pl.pos - p).normalized(), 0.0,
+				{"hat": Color("#2a1a30"), "shirt": Color("#9a3a6a"), "pants": Color("#3a1a3a"), "bandana": Color(0, 0, 0, 0), "hair": Color("#c96"), }, 1.8, 0.0, white)
+			var plume := PackedVector2Array()
+			for i in 8:
+				plume.append(p + Vector2(-14 - i * 4.0, -20 - sin(i * 0.5 + t * 3.0) * 5.0 - i * 1.5))
+			draw_polyline(plume, Color("#e85a9a"), 6.0, true)
+			# the card table in front of her
+			Art.ellipse(self, p + Vector2(0, 58), 70, 22, Color("#5a3a22"))
+			Art.ellipse(self, p + Vector2(0, 56), 64, 18, Color("#2f7a4a"))
+			for i in 3:
+				draw_rect(Rect2(p + Vector2(-30 + i * 22, 50), Vector2(10, 14)), Color("#f4efe6"))
+		"jack":
+			Art.shadow(self, p + Vector2(0, 14), 60, 40, sd)
+			for k in [-1.0, 1.0]:
+				Art.ellipse(self, p + Vector2(k * 56, 10), 10, 30, Color("#3a2618"))
+				Art.ellipse(self, p + Vector2(k * 56, 10), 6, 26, Color("#6b4a2e"))
+			draw_rect(Rect2(p - Vector2(48, 34), Vector2(96, 80)), Color("#5a3a22").lerp(Color.WHITE, white))
+			draw_rect(Rect2(p - Vector2(44, 30), Vector2(88, 72)), Color("#7a5232").lerp(Color.WHITE, white))
+			Art.gunslinger(self, p + Vector2(0, -12), Vector2(0, 1), Vector2.RIGHT.rotated(b.ang), 0.0,
+				{"hat": Color("#3a3a40"), "shirt": Color("#8a9098"), "pants": Color("#3a3a40"), "bandana": Color("#2a2a30"), "hair": Color("#222")}, 1.9, 0.0, white)
+			var gun := p + Vector2(0, 20)
+			var dir := Vector2.RIGHT.rotated(b.ang)
+			draw_line(gun, gun + dir * 54.0, Color("#2b2b33"), 16.0, true)
+			for i in 6:
+				var a: float = TAU * i / 6.0 + b.t * 20.0
+				draw_line(gun + dir * 20.0 + dir.orthogonal() * cos(a) * 5.0, gun + dir * 58.0 + dir.orthogonal() * cos(a) * 5.0, Color("#5a5a66"), 2.5, true)
+			draw_circle(gun, 12.0, Color("#3a3a44"))
+			for i in 6:
+				draw_circle(p + Vector2(-38 + i * 15, -26), 2.0, Color("#c8ccd4"))
+		"conductor":
+			for ry in [-18.0, 18.0]:
+				draw_line(Vector2(-20, p.y + ry), Vector2(W + 20, p.y + ry), Color("#3a3a42"), 5.0)
+			Art.shadow(self, p + Vector2(0, 10), 54, 30, sd)
+			draw_rect(Rect2(p - Vector2(50, 28), Vector2(100, 56)), Color("#4a3a2a"))
+			draw_rect(Rect2(p - Vector2(46, 24), Vector2(92, 48)), Color("#6b5236").lerp(Color.WHITE, white))
+			var lever := sin(b.t * 6.0) * 22.0
+			draw_line(p + Vector2(-34, lever), p + Vector2(34, -lever), Color("#2a2a30"), 6.0, true)
+			Art.gunslinger(self, p, Vector2(0, 1), (pl.pos - p).normalized(), 0.0,
+				{"hat": Color("#1e2a4a"), "shirt": Color("#2a3a6a"), "pants": Color("#1e2a4a"), "bandana": Color(0, 0, 0, 0), "hair": Color("#ddd")}, 1.8, 0.0, white)
+			for side in [-1.0, 1.0]:
+				draw_polyline(PackedVector2Array([p + Vector2(0, 10), p + Vector2(side * 9, 8), p + Vector2(side * 15, 12)]), Color("#e8e8e8"), 4.0, true)
+	if fade < 1.0:
+		draw_circle(p, 80.0, Color(1, 0.8, 0.4, (1.0 - fade) * 0.3))
+
+
+func _draw_ebullet(b: Dictionary) -> void:
+	match b.kind:
+		"ball":
+			draw_circle(b.pos, 9.0, Color(1, 0.4, 0.2, 0.3))
+			draw_circle(b.pos, 5.0, Color("#ff8a3d"))
+			draw_circle(b.pos, 2.5, Color("#fff2c2"))
+		"knife":
+			var d: Vector2 = (b.vel as Vector2).normalized()
+			draw_line(b.pos - d * 10.0, b.pos + d * 8.0, Color("#dfe6ee"), 3.0, true)
+			draw_line(b.pos - d * 14.0, b.pos - d * 9.0, Color("#5a3a22"), 4.0, true)
+		"card":
+			draw_set_transform(wo + b.pos, b.rot, Vector2.ONE)
+			draw_rect(Rect2(-6, -8, 12, 16), Color(1, 1, 1))
+			draw_rect(Rect2(-6, -8, 12, 16), Color("#b7322c"), false, 1.5)
+			draw_set_transform(wo, 0.0, Vector2.ONE)
+
+
+func _draw_pickup(p: Dictionary) -> void:
+	var pos: Vector2 = p.pos + Vector2(0, sin(p.t * 4.0) * 3.0)
+	var info: Dictionary = PICKS[p.kind]
+	draw_circle(pos, 22.0 + sin(p.t * 6.0) * 2.0, Color(info.col, 0.22))
+	match p.kind:
+		"coin":
+			draw_circle(pos, 11.0, Color("#b8860b"))
+			draw_circle(pos, 9.0, Color("#ffd166"))
+			_label("$", pos + Vector2(0, 6), 16, Color("#8a5a00"), HORIZONTAL_ALIGNMENT_CENTER, 0, false)
+		"heart":
+			draw_circle(pos + Vector2(-5, -3), 7.0, Color("#e63946"))
+			draw_circle(pos + Vector2(5, -3), 7.0, Color("#e63946"))
+			draw_colored_polygon(PackedVector2Array([pos + Vector2(-11.5, 0), pos + Vector2(11.5, 0), pos + Vector2(0, 13)]), Color("#e63946"))
+		"boots":
+			draw_rect(Rect2(pos + Vector2(-6, -12), Vector2(10, 16)), Color("#8a5a2e"))
+			draw_rect(Rect2(pos + Vector2(-6, 2), Vector2(18, 7)), Color("#6b4222"))
+		"rifle":
+			draw_line(pos + Vector2(-14, 8), pos + Vector2(14, -8), Color("#3a3a44"), 4.0, true)
+			draw_line(pos + Vector2(-14, 8), pos + Vector2(-4, 2), Color("#8a5a2e"), 6.0, true)
+		"twin":
+			for k in [-5.0, 5.0]:
+				draw_line(pos + Vector2(k, 10), pos + Vector2(k, -10), Color("#fff4c2"), 4.0, true)
+		"badge":
+			var pts := PackedVector2Array()
+			for i in 10:
+				var a := -PI / 2 + TAU * i / 10.0
+				pts.append(pos + Vector2(cos(a), sin(a)) * (13.0 if i % 2 == 0 else 6.0))
+			draw_colored_polygon(pts, Color("#ffd166"))
+			draw_circle(pos, 3.0, Color("#b8860b"))
+
+
+func _draw_parts() -> void:
+	for q in parts:
+		var k: float = q.life / q.max
+		var col: Color = q.col
+		match q.kind:
+			"spark":
+				draw_circle(q.p, q.s * k, Color(col, k))
+			"dust":
+				draw_circle(q.p, q.s * k, Color(col, k * 0.8))
+			"debris":
+				draw_set_transform(wo + q.p, q.rot, Vector2.ONE)
+				draw_rect(Rect2(-q.s, -q.s * 0.4, q.s * 2.0, q.s * 0.8), Color(col, minf(1.0, k * 2.0)))
+				draw_set_transform(wo, 0.0, Vector2.ONE)
+			"smoke":
+				draw_circle(q.p, q.s, Color(col, col.a * k))
+			"ring":
+				draw_arc(q.p, q.s * (1.2 - k), 0, TAU, 32, Color(col, k), 6.0 * k + 1.0, true)
+			"hat":
+				var lift := sin((1.0 - k) * PI) * 1.5 + 1.0
+				draw_set_transform(wo + q.p, q.rot, Vector2.ONE * lift)
+				Art.ellipse(self, Vector2.ZERO, 15, 12, col.darkened(0.3))
+				Art.ellipse(self, Vector2(-1, -1), 13, 10, col)
+				Art.ellipse(self, Vector2(-1, -1), 7, 5.5, col.lightened(0.15))
+				draw_set_transform(wo, 0.0, Vector2.ONE)
+			"text":
+				_label(q.text, q.p, 24, Color(col, minf(1.0, k * 2.5)), HORIZONTAL_ALIGNMENT_CENTER, 0, false, self)
+
+
+# ------------------------------------------------------------------ drawing the HUD
+
+func _label(s: String, p: Vector2, size: int, col: Color, align := HORIZONTAL_ALIGNMENT_LEFT, outline := 0, on_hud := true, c: CanvasItem = null) -> void:
+	var ci: CanvasItem = c if c != null else (hud if on_hud else self)
+	var w := font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var x := p.x
+	if align == HORIZONTAL_ALIGNMENT_CENTER:
+		x -= w / 2.0
+	elif align == HORIZONTAL_ALIGNMENT_RIGHT:
+		x -= w
+	var o := outline if outline > 0 else maxi(4, size / 5)
+	ci.draw_string_outline(font, Vector2(x, p.y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, o, Color(Art.INK, col.a * 0.85))
+	ci.draw_string(font, Vector2(x, p.y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+
+
+func _draw_hud() -> void:
+	var c := hud
+	# warm light from the top and a soft vignette
+	var glow := Color(1.0, 0.75, 0.4, 0.10 + 0.12 * stage)
+	c.draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(W, 0), Vector2(W, field_h * 0.4), Vector2(0, field_h * 0.4)]),
+		PackedColorArray([glow, glow, Color(glow, 0), Color(glow, 0)]))
+	var v0 := Color(0.12, 0.05, 0.05, 0.35)
+	var v1 := Color(0.12, 0.05, 0.05, 0.0)
+	c.draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(70, 0), Vector2(70, field_h), Vector2(0, field_h)]), PackedColorArray([v0, v1, v1, v0]))
+	c.draw_polygon(PackedVector2Array([Vector2(W - 70, 0), Vector2(W, 0), Vector2(W, field_h), Vector2(W - 70, field_h)]), PackedColorArray([v1, v0, v0, v1]))
+	if touch:
+		_draw_panel()
+	match screen:
+		"title":
+			_draw_title()
+			return
+		"pause":
+			_draw_bar()
+			_card("PAUSED", "TAP OR PRESS P TO CONTINUE")
+			return
+	_draw_bar()
+	if phase == "poster" and screen == "play":
+		_draw_poster()
+	if banner_t > 0.0 and screen == "play":
+		_label(banner, Vector2(W / 2.0, field_h * 0.4), 46, Color("#ffe8b0"), HORIZONTAL_ALIGNMENT_CENTER, 12)
+	if screen == "over":
+		c.draw_rect(Rect2(0, 0, W, field_h), Color(0.1, 0.02, 0.02, minf(0.55, over_t)))
+		_label("YOU'VE BEEN", Vector2(W / 2.0, field_h * 0.38), 40, Color("#ffe8b0"), HORIZONTAL_ALIGNMENT_CENTER)
+		_label("GUNNED DOWN", Vector2(W / 2.0, field_h * 0.38 + 70), 64, Color("#ff7b6b"), HORIZONTAL_ALIGNMENT_CENTER, 14)
+		_label("SCORE  %d" % score, Vector2(W / 2.0, field_h * 0.38 + 140), 34, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+		if new_best and fmod(t, 0.6) < 0.4:
+			_label("NEW BEST!", Vector2(W / 2.0, field_h * 0.38 + 190), 34, Color("#ffd166"), HORIZONTAL_ALIGNMENT_CENTER)
+		if over_t > 1.2:
+			_label("TAP TO CONTINUE" if touch else "PRESS SPACE", Vector2(W / 2.0, field_h * 0.38 + 250), 28, Color(1, 1, 1, 0.85), HORIZONTAL_ALIGNMENT_CENTER)
+	elif screen == "win":
+		c.draw_rect(Rect2(0, 0, W, field_h), Color(0.25, 0.08, 0.02, minf(0.55, over_t)))
+		_label("THE FRONTIER", Vector2(W / 2.0, field_h * 0.34), 48, Color("#ffe8b0"), HORIZONTAL_ALIGNMENT_CENTER, 12)
+		_label("IS SAFE AGAIN", Vector2(W / 2.0, field_h * 0.34 + 64), 48, Color("#ffd166"), HORIZONTAL_ALIGNMENT_CENTER, 12)
+		_label("SCORE  %d" % score, Vector2(W / 2.0, field_h * 0.34 + 140), 34, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+		if over_t > 2.0:
+			_label("TAP TO RIDE AGAIN (HARDER)" if touch else "PRESS SPACE TO RIDE AGAIN (HARDER)", Vector2(W / 2.0, field_h * 0.34 + 210), 24, Color(1, 1, 1, 0.85), HORIZONTAL_ALIGNMENT_CENTER)
+
+
+func _draw_bar() -> void:
+	var c := hud
+	c.draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(W, 0), Vector2(W, 110), Vector2(0, 110)]),
+		PackedColorArray([Color(0.08, 0.04, 0.03, 0.6), Color(0.08, 0.04, 0.03, 0.6), Color(0.08, 0.04, 0.03, 0), Color(0.08, 0.04, 0.03, 0)]))
+	_label("$%d" % score, Vector2(22, 44), 32, Color("#ffe8b0"))
+	_label("BEST $%d" % maxi(best, score), Vector2(22, 72), 18, Color(1, 1, 1, 0.75))
+	var hx := W - (110.0 if touch else 40.0)
+	for i in maxi(pl.hp, 0):
+		var p := Vector2(hx - i * 30.0, 32)
+		c.draw_circle(p + Vector2(-5, -3), 7.0, Color("#e63946"))
+		c.draw_circle(p + Vector2(5, -3), 7.0, Color("#e63946"))
+		c.draw_colored_polygon(PackedVector2Array([p + Vector2(-11.5, 0), p + Vector2(11.5, 0), p + Vector2(0, 13)]), Color("#e63946"))
+		c.draw_circle(p + Vector2(-6, -5), 2.0, Color(1, 1, 1, 0.6))
+	_label("BOOTS %s   RIFLE %s%s" % ["*".repeat(pl.speed_lv) if pl.speed_lv > 0 else "-", "*".repeat(pl.gun_lv) if pl.gun_lv > 0 else "-", "   TWIN" if pl.twin else ""],
+		Vector2(W - 30, 72), 16, Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_RIGHT)
+	if touch:
+		c.draw_circle(Vector2(W - 44, 32), 22.0, Color(1, 1, 1, 0.15))
+		c.draw_rect(Rect2(W - 51, 23, 5, 18), Color(1, 1, 1, 0.85))
+		c.draw_rect(Rect2(W - 42, 23, 5, 18), Color(1, 1, 1, 0.85))
+	if phase == "run":
+		var k := clampf(dist / STAGE_LEN, 0, 1)
+		c.draw_rect(Rect2(W / 2.0 - 100, 96, 200, 6), Color(0, 0, 0, 0.35))
+		c.draw_rect(Rect2(W / 2.0 - 100, 96, 200 * k, 6), Color("#ffd166"))
+		_label(STAGES[stage].name, Vector2(W / 2.0, 86), 18, Color(1, 1, 1, 0.85), HORIZONTAL_ALIGNMENT_CENTER)
+	elif not boss.is_empty() and boss.state != "dead":
+		var info: Dictionary = BOSSES[boss.key]
+		_label(info.name, Vector2(W / 2.0, 86), 20, Color("#ffb4a8"), HORIZONTAL_ALIGNMENT_CENTER)
+		c.draw_rect(Rect2(W / 2.0 - 150, 96, 300, 10), Color(0, 0, 0, 0.45))
+		c.draw_rect(Rect2(W / 2.0 - 150, 96, 300 * maxf(0.0, boss.hp / boss.max), 10), Color("#e63946"))
+	if pl.badge > 0.0:
+		_label("STAR BADGE  %d" % ceili(pl.badge), Vector2(W / 2.0, 140), 22, Color("#ffd166"), HORIZONTAL_ALIGNMENT_CENTER)
+
+
+func _draw_poster() -> void:
+	var c := hud
+	var info: Dictionary = BOSSES[STAGES[stage].boss]
+	var k := 1.0
+	if phase == "poster":
+		k = clampf((3.0 - phase_t) * 3.0, 0.0, 1.0)
+	var r := Rect2(W / 2.0 - 190, field_h * 0.22, 380, 470)
+	r.position.y -= (1.0 - k) * 600.0
+	c.draw_set_transform(Vector2.ZERO, -0.03, Vector2.ONE)
+	Art.wanted(c, r, font)
+	_label("WANTED", Vector2(W / 2.0, r.position.y + 78), 64, Color("#3a2416"), HORIZONTAL_ALIGNMENT_CENTER, 2)
+	c.draw_rect(Rect2(r.position + Vector2(70, 100), Vector2(240, 190)), Color("#cdb47a"))
+	var look := {"mae": {"hat": Color("#2a1a30"), "shirt": Color("#9a3a6a"), "pants": Color("#3a1a3a"), "bandana": Color(0, 0, 0, 0), "hair": Color("#c96")},
+		"jack": {"hat": Color("#3a3a40"), "shirt": Color("#8a9098"), "pants": Color("#3a3a40"), "bandana": Color("#2a2a30"), "hair": Color("#222")},
+		"conductor": {"hat": Color("#1e2a4a"), "shirt": Color("#2a3a6a"), "pants": Color("#1e2a4a"), "bandana": Color(0, 0, 0, 0), "hair": Color("#ddd")}}
+	Art.gunslinger(c, r.position + Vector2(190, 200), Vector2(0, 1), Vector2(0.4, 0.9).normalized(), 0.0, look[STAGES[stage].boss], 3.2)
+	_label(info.name, Vector2(W / 2.0, r.position.y + 340), 34, Color("#3a2416"), HORIZONTAL_ALIGNMENT_CENTER, 2)
+	_label("DEAD OR ALIVE", Vector2(W / 2.0, r.position.y + 380), 22, Color("#6b3a22"), HORIZONTAL_ALIGNMENT_CENTER, 2)
+	_label("$%d REWARD" % (info.bounty * (loop + 1)), Vector2(W / 2.0, r.position.y + 432), 40, Color("#8a2a1a"), HORIZONTAL_ALIGNMENT_CENTER, 2)
+	c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_title() -> void:
+	var c := hud
+	c.draw_rect(Rect2(0, 0, W, field_h), Color(0.15, 0.05, 0.02, 0.35))
+	var y := field_h * 0.24
+	_label("SUNDOWN", Vector2(W / 2.0, y + 4), 110, Color(0.2, 0.05, 0.0, 0.5), HORIZONTAL_ALIGNMENT_CENTER, 22)
+	_label("SUNDOWN", Vector2(W / 2.0, y), 110, Color("#ffb347"), HORIZONTAL_ALIGNMENT_CENTER, 18)
+	_label("SHOWDOWN", Vector2(W / 2.0, y + 110), 92, Color("#ffe8b0"), HORIZONTAL_ALIGNMENT_CENTER, 18)
+	_label("Clean up the frontier, one outlaw at a time.", Vector2(W / 2.0, y + 170), 24, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	Art.gunslinger(c, Vector2(W / 2.0, y + 300), Vector2(0, 1), Vector2(0.5, 0.86), sin(t), LOOKS.player, 3.0, 0.08 if fmod(t, 2.0) < 0.06 else 0.0)
+	if fmod(t, 1.0) < 0.7:
+		_label("TAP TO RIDE" if touch else "PRESS SPACE TO RIDE", Vector2(W / 2.0, y + 470), 40, Color("#ffd166"), HORIZONTAL_ALIGNMENT_CENTER, 10)
+	if best > 0:
+		_label("BEST  $%d" % best, Vector2(W / 2.0, y + 520), 26, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	var lines := ["Joystick: walk.  Three buttons: shoot up-left, up, up-right.", "Hold two at once to fire both ways.  Shoot barrels for loot."] if touch else \
+		["Arrows / WASD: walk", "Z / X / C (or J / K / L): shoot up-left, up, up-right", "Hold two at once to fire both ways.  Shoot barrels for loot.", "P: pause    M: mute    F11: fullscreen"]
+	for i in lines.size():
+		_label(lines[i], Vector2(W / 2.0, field_h - 150 + i * 30 - (lines.size() - 2) * 30), 20, Color(1, 1, 1, 0.9), HORIZONTAL_ALIGNMENT_CENTER)
+
+
+func _card(head: String, sub: String) -> void:
+	hud.draw_rect(Rect2(0, 0, W, field_h), Color(0.1, 0.04, 0.02, 0.5))
+	_label(head, Vector2(W / 2.0, field_h * 0.42), 80, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 16)
+	_label(sub, Vector2(W / 2.0, field_h * 0.42 + 64), 24, Color(1, 1, 1, 0.85), HORIZONTAL_ALIGNMENT_CENTER)
+
+
+func _draw_panel() -> void:
+	var c := hud
+	var r := Rect2(0, field_h, W, PANEL)
+	c.draw_rect(r, Color("#3a2416"))
+	c.draw_rect(r.grow(-8), Color("#5a3a22"))
+	var y := r.position.y + 14.0
+	while y < r.end.y - 10:
+		c.draw_line(Vector2(10, y), Vector2(W - 10, y), Color(0, 0, 0, 0.08), 2.0)
+		y += 9.0
+	c.draw_rect(r.grow(-16), Color("#d8b47a", 0.4), false, 2.0)
+	c.draw_line(Vector2(0, field_h), Vector2(W, field_h), Color("#1e120a"), 4.0)
+	var held: Array = fingers.values()
+	var sc := _stick_center()
+	c.draw_circle(sc, 96.0, Color(0, 0, 0, 0.25))
+	c.draw_arc(sc, 96.0, 0, TAU, 48, Color("#d8b47a", 0.6), 3.0, true)
+	for a in 4:
+		var d := Vector2.RIGHT.rotated(a * PI / 2.0)
+		c.draw_colored_polygon(PackedVector2Array([sc + d * 84.0, sc + d * 68.0 + d.orthogonal() * 10.0, sc + d * 68.0 - d.orthogonal() * 10.0]), Color("#d8b47a", 0.6))
+	var knob := sc + stick * 60.0
+	c.draw_circle(knob, 44.0, Color("#8a5a32"))
+	c.draw_circle(knob - Vector2(3, 3), 38.0, Color("#b07a44"))
+	c.draw_circle(knob - Vector2(12, 12), 10.0, Color(1, 1, 1, 0.18))
+	var fb := _fire_buttons()
+	for i in 3:
+		var on := held.has("fire%d" % i) or Input.is_action_pressed("fire%d" % i)
+		var p: Vector2 = fb[i]
+		c.draw_circle(p + Vector2(0, 5), 52.0, Color(0, 0, 0, 0.35))
+		c.draw_circle(p, 52.0, Color("#a8322a") if on else Color("#c0392b"))
+		c.draw_circle(p - Vector2(4, 4), 44.0, Color("#d9534a") if not on else Color("#b8423a"))
+		var d: Vector2 = DIRS[i]
+		c.draw_line(p - d * 18.0, p + d * 16.0, Color.WHITE, 6.0, true)
+		c.draw_colored_polygon(PackedVector2Array([p + d * 26.0, p + d * 10.0 + d.orthogonal() * 12.0, p + d * 10.0 - d.orthogonal() * 12.0]), Color.WHITE)
+	_label("FIRE", fb[1] + Vector2(0, 78), 18, Color("#e9d6a8"), HORIZONTAL_ALIGNMENT_CENTER)
