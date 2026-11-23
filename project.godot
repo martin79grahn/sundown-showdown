@@ -6,7 +6,7 @@ config_version=5
 
 config/name="Sundown Showdown"
 config/description="A vertical-scrolling western shooter: fire up-left, up and up-right at outlaws."
-config/version="1.0.0"
+config/version="1.1.0"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.5", "GL Compatibility")
 boot_splash/bg_color=Color(0.16, 0.07, 0.04, 1)
@@ -30,3 +30,13 @@ renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
 environment/defaults/default_clear_color=Color(0.16, 0.07, 0.04, 1)
+
+[autoload]
+
+UpdateChecker="*res://update_checker.gd"
+
+[update_checker]
+
+repo="martin79grahn/sundown-showdown"
+store_url="http://192.168.0.97:8787,http://100.85.197.108:8787"
+
