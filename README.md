@@ -13,8 +13,17 @@ outlaws, and a wanted outlaw waits at the end of each stage.
 - The street scrolls on its own. Walk around it and shoot in three directions. Hold two fire buttons at
   once to fire both ways.
 - Barrels, crates, rocks and wagons are cover: bullets stop at them, both yours and the outlaws'.
+- Outlaws drop **money** and, once you own a bought gun, **ammo boxes**. Each boss bounty pays money too.
+- Halfway up each stage the street stops at the **trading post**. Walk up to the counter to shop:
+  - **magnum** (three times the damage, longer reach);
+  - **shotgun** (five pellets in a wide spray, short range);
+  - **machine gun** (rapid fire);
+  - **horse** (rides faster and takes three hits for you; it can be mended).
+
+  A gun you already own can be refilled with ammo there.
+- The pistol never runs out. Switch guns at any time; when a gun runs dry, you go back to the pistol.
 - Shoot barrels and crates open for loot:
-  - **coins** (+$200);
+  - **money bags** (+$40);
   - **hearts** (up to five);
   - **fast boots** (walk faster);
   - **long rifle** (longer range);
@@ -37,6 +46,7 @@ outlaws, and a wanted outlaw waits at the end of each stage.
 | --- | --- | --- | --- |
 | Walk | arrows or WASD | D-pad or left stick | joystick |
 | Shoot up-left / up / up-right | Z X C or J K L | X / Y or A / B (or the shoulder buttons) | the three red buttons |
+| Switch gun | Q or Tab (1–4 picks one) | Back/Select or right trigger | SWITCH button |
 | Pause | Esc or P | Start | pause button |
 
 M mutes and F11 toggles fullscreen. On Android, the back button pauses.

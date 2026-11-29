@@ -44,13 +44,31 @@ const BOSSES := {
 const SIGNS := ["SALOON", "BANK", "HOTEL", "GENERAL STORE", "SHERIFF", "BARBER", "LIVERY", "ASSAY OFFICE", "POST OFFICE", "GUNSMITH", "DRY GOODS", "BATHS"]
 const ROOFS := [Color("#7a5a44"), Color("#5f6b74"), Color("#8a4b3c"), Color("#6b5e4e"), Color("#4f5a48"), Color("#866a50")]
 const PICKS := {
-	"coin": {"label": "+200", "col": Color("#ffd166")},
+	"coin": {"label": "+$", "col": Color("#ffd166")},
+	"bag": {"label": "+$40", "col": Color("#ffd166")},
+	"ammo": {"label": "AMMO", "col": Color("#c8e66a")},
 	"heart": {"label": "+HEART", "col": Color("#ff6b6b")},
 	"boots": {"label": "FAST BOOTS", "col": Color("#c98a4b")},
 	"rifle": {"label": "LONG RIFLE", "col": Color("#9ad1ff")},
 	"twin": {"label": "TWIN SHOT", "col": Color("#ffe08a")},
 	"badge": {"label": "STAR BADGE!", "col": Color("#ffe66d")},
 }
+## Guns: the pistol never runs dry; the others are bought in the shop and fed by ammo that outlaws drop.
+const GUNS := {
+	"pistol": {"name": "PISTOL", "cd": 0.17, "dmg": 1, "range": 560.0, "max": -1},
+	"magnum": {"name": "MAGNUM", "cd": 0.34, "dmg": 3, "range": 720.0, "max": 48, "buy": 24, "pick": 8, "price": 100, "refill": 30,
+		"desc": "Hits three times as hard, reaches further"},
+	"shotgun": {"name": "SHOTGUN", "cd": 0.55, "dmg": 1, "range": 340.0, "pellets": 5, "spread": 0.3, "max": 30, "buy": 15, "pick": 5,
+		"price": 150, "refill": 40, "desc": "Five pellets in a wide spray, short range"},
+	"mg": {"name": "MACHINE GUN", "cd": 0.075, "dmg": 1, "range": 620.0, "spread": 0.06, "max": 240, "buy": 120, "pick": 30,
+		"price": 250, "refill": 60, "desc": "A hail of lead, but eats ammo"},
+}
+const GUN_ORDER := ["pistol", "magnum", "shotgun", "mg"]
+const HORSE_PRICE := 200
+const HORSE_MEND := 80
+const HORSE_HP := 3
+const SHOP_AT := STAGE_LEN * 0.5     # the trading post stands halfway up each stage
+const DROP := {"outlaw": 10, "knife": 10, "rifleman": 15, "dynamite": 20, "rider": 30}
 const SOUNDS := ["shot", "eshot", "hit", "down", "boom", "pick", "power", "hurt", "boss", "clear", "over", "start", "thud", "throw", "music"]
 
 var H := 1280.0
@@ -65,6 +83,15 @@ var scroll := SCROLL
 var stage := 0
 var loop := 0
 var score := 0
+var cash := 0                         # money for the trading post, separate from the score
+var shop := {}                        # the trading post prop of this stage
+var shop_done := false
+var shop_sel := 0
+var shop_t := 0.0
+var shop_msg := ""
+var shop_msg_t := 0.0
+var shop_ok := false
+var horse_t := 0.0
 var best := 0
 var new_best := false
 var pl := {}
@@ -118,6 +145,41 @@ func _ready() -> void:
 	_build_stage(0)
 	music.play()
 	music.stream_paused = muted
+	_dev_args()
+
+
+## Developer flags after "--": --test=shop (start just before the trading post with $600),
+## --test=guns (all guns and a horse), --keys=a,b (actions held), --sel=N (shop row), --open (open the shop).
+func _dev_args() -> void:
+	var a := " ".join(OS.get_cmdline_user_args())
+	if a.contains("--touch"):
+		touch = true
+		_fit()
+	if a.contains("--test="):
+		muted = true
+		music.stream_paused = true
+		_start_game()
+		if a.contains("--test=shop"):
+			cash = 600
+			dist = SHOP_AT - 120.0
+			pl.pos = Vector2(W / 2.0, field_h - 150.0 - dist)
+			enemies.clear()
+			events = events.filter(func(e: Array) -> bool: return e[0] > dist)
+		if a.contains("--test=guns"):
+			pl.guns = {"pistol": -1, "magnum": 24, "shotgun": 15, "mg": 120}
+			pl.horse = HORSE_HP
+			pl.gun = "shotgun"
+			cash = 999
+		if a.contains("--open"):
+			pl.pos = shop.pos + Vector2(0, 50)
+			_open_shop()
+			shop_t = 1.0
+		for k in a.split(" "):
+			if k.begins_with("--sel="):
+				shop_sel = int(k.substr(6))
+			if k.begins_with("--keys="):
+				for act in k.substr(7).split(","):
+					Input.action_press(act)
 
 
 func _setup_input() -> void:
@@ -129,6 +191,7 @@ func _setup_input() -> void:
 	_bind("fire1", [KEY_X, KEY_K, KEY_SPACE], [JOY_BUTTON_Y, JOY_BUTTON_A], [])
 	_bind("fire2", [KEY_C, KEY_L], [JOY_BUTTON_B, JOY_BUTTON_RIGHT_SHOULDER], [])
 	_bind("pause", [KEY_ESCAPE, KEY_P], [JOY_BUTTON_START], [])
+	_bind("swap", [KEY_Q, KEY_TAB], [JOY_BUTTON_BACK], [JOY_AXIS_TRIGGER_RIGHT, 1.0])
 	_bind("ok", [KEY_ENTER, KEY_SPACE, KEY_X, KEY_Z, KEY_C], [JOY_BUTTON_A, JOY_BUTTON_START], [])
 
 
@@ -170,18 +233,18 @@ func _setup_audio() -> void:
 	music.stream = sounds.music
 
 
-func play(n: String, vol := 0.0) -> void:
+func play(n: String, vol := 0.0, pitch := 1.0) -> void:
 	if muted:
 		return
+	var pick: AudioStreamPlayer = sfx[0]
 	for p in sfx:
 		if not p.playing:
-			p.stream = sounds[n]
-			p.volume_db = vol
-			p.play()
-			return
-	sfx[0].stream = sounds[n]
-	sfx[0].volume_db = vol
-	sfx[0].play()
+			pick = p
+			break
+	pick.stream = sounds[n]
+	pick.volume_db = vol
+	pick.pitch_scale = pitch
+	pick.play()
 
 
 func _load() -> void:
@@ -204,10 +267,15 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		touch = true
 		_fit()
+		if event.pressed and screen == "shop":
+			_shop_tap(event.position)
+			return
 		if event.pressed:
 			var b := _button_at(event.position)
 			fingers[event.index] = b
-			if b == "stick":
+			if b == "swap" and screen == "play":
+				_next_gun()
+			elif b == "stick":
 				_stick_at(event.position)
 			elif b == "pause" and screen in ["play", "pause"]:
 				_toggle_pause()
@@ -226,10 +294,14 @@ func _input(event: InputEvent) -> void:
 			if b.begins_with("fire"):
 				fingers[event.index] = b
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		if screen in ["title", "over", "win", "pause"]:
+		if screen == "shop":
+			_shop_tap(event.position)
+		elif screen in ["title", "over", "win", "pause"]:
 			_tap()
 	elif event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode == KEY_M:
+		if screen == "play" and event.physical_keycode >= KEY_1 and event.physical_keycode <= KEY_4:
+			_pick_gun(GUN_ORDER[event.physical_keycode - KEY_1])
+		elif event.physical_keycode == KEY_M:
 			muted = not muted
 			music.stream_paused = muted
 			_save()
@@ -243,6 +315,8 @@ func _notification(what: int) -> void:
 		match screen:
 			"play":
 				_toggle_pause()
+			"shop":
+				_close_shop()
 			"pause", "over", "win":
 				_to_title()
 			_:
@@ -286,11 +360,17 @@ func _fire_buttons() -> Array:
 	return [c + Vector2(-112, -28), c + Vector2(0, -78), c + Vector2(112, -28)]
 
 
+func _swap_button() -> Vector2:
+	return Vector2(306, field_h + 74)
+
+
 func _button_at(p: Vector2) -> String:
 	if p.distance_to(Vector2(W - 44, 44)) < 40.0:
 		return "pause"
 	if not touch or p.y < field_h:
 		return ""
+	if p.distance_to(_swap_button()) < 50.0:
+		return "swap"
 	var fb := _fire_buttons()
 	for i in 3:
 		if p.distance_to(fb[i]) < 62.0:
@@ -337,6 +417,8 @@ func _process(delta: float) -> void:
 		"pause":
 			if Input.is_action_just_pressed("ok"):
 				_toggle_pause()
+		"shop":
+			_update_shop(dt)
 		"over", "win":
 			over_t += dt
 			_update_bullets(dt)
@@ -382,11 +464,13 @@ func _to_title() -> void:
 
 func _new_player() -> void:
 	pl = {"pos": Vector2(W / 2.0, field_h - 150.0), "hp": 3, "inv": 0.0, "speed_lv": 0, "gun_lv": 0, "twin": false, "badge": 0.0,
-		"walk": 0.0, "fire_cd": 0.0, "aim": Vector2(0, -1), "flash": 0.0, "dead": false}
+		"walk": 0.0, "fire_cd": 0.0, "aim": Vector2(0, -1), "flash": 0.0, "dead": false,
+		"guns": {"pistol": -1}, "gun": "pistol", "horse": 0}
 
 
 func _start_game() -> void:
 	score = 0
+	cash = 0
 	loop = 0
 	new_best = false
 	_new_player()
@@ -408,6 +492,7 @@ func _begin_stage(i: int) -> void:
 	decals.clear()
 	parts.clear()
 	boss = {}
+	shop_done = false
 	_build_stage(i)
 	pl.pos = Vector2(W / 2.0, field_h - 150.0)
 	pl.inv = 1.5
@@ -478,8 +563,15 @@ func _build_stage(i: int) -> void:
 			pool.append(g)
 	var d := 160.0
 	while d < STAGE_LEN - 250.0:
-		events.append([d, pool[rng.randi() % pool.size()]])
+		var g: String = pool[rng.randi() % pool.size()]
+		if d < SHOP_AT - 1200.0 or d > SHOP_AT + 250.0:   # a quiet street around the trading post
+			events.append([d, g])
 		d += rng.randf_range(250, 400) / (1.0 + loop * 0.25)
+	# the trading post: a counter across the middle of the street, halfway up
+	var shop_y := -SHOP_AT + field_h * 0.3
+	props = props.filter(func(p: Dictionary) -> bool: return p.pos.y < shop_y - 220.0 or p.pos.y > shop_y + 360.0)
+	shop = {"kind": "shop", "pos": Vector2((m[0] + W - m[1]) / 2.0, shop_y), "half": Vector2(92, 26), "hp": -1, "solid": true, "hit": 0.0, "seed": 0.0}
+	props.append(shop)
 
 
 func _foe(kind: String, pos: Vector2) -> Dictionary:
@@ -541,6 +633,12 @@ func _update_play(dt: float) -> void:
 		"run":
 			dist += scroll * dt
 			pl.pos.y -= scroll * dt
+			if not shop_done and dist >= SHOP_AT:
+				dist = SHOP_AT
+				phase = "shop"
+				banner = "TRADING POST"
+				banner_t = 2.5
+				_send_foes_away()
 			while not events.is_empty() and events[0][0] <= dist:
 				_spawn_group(events.pop_front()[1])
 			if dist >= STAGE_LEN:
@@ -552,6 +650,9 @@ func _update_play(dt: float) -> void:
 			if phase_t <= 0.0:
 				phase = "boss"
 				_spawn_boss()
+		"shop":
+			if shop_done:
+				phase = "run"
 		"boss":
 			_update_boss(dt)
 		"clear":
@@ -568,6 +669,11 @@ func _update_play(dt: float) -> void:
 						new_best = true
 						_save()
 	_update_player(dt)
+	if screen == "play" and not shop_done and not shop.is_empty() and not pl.dead:
+		var dd: Vector2 = (pl.pos - shop.pos).abs()
+		if dd.x < shop.half.x + 26.0 and dd.y < shop.half.y + 26.0:
+			_open_shop()
+			return
 	_update_enemies(dt)
 	_update_bullets(dt)
 	_update_bombs(dt)
@@ -585,10 +691,11 @@ func _update_player(dt: float) -> void:
 		return
 	var m: Array = STAGES[stage].margin
 	var mv := _move_input()
-	var spd: float = 210.0 + 45.0 * pl.speed_lv
+	var spd: float = 210.0 + 45.0 * pl.speed_lv + (60.0 if pl.horse > 0 else 0.0)
 	pl.pos += mv * spd * dt
 	if mv.length() > 0.1:
 		pl.walk += dt * 11.0
+		horse_t += dt * (0.6 + mv.length() * 0.5)
 		if randf() < dt * 8.0:
 			_dust(pl.pos + Vector2(0, 14))
 	for p in props:
@@ -601,6 +708,8 @@ func _update_player(dt: float) -> void:
 	pl.badge -= dt
 	pl.fire_cd -= dt
 	pl.flash = maxf(0.0, pl.flash - dt)
+	if Input.is_action_just_pressed("swap"):
+		_next_gun()
 	var fire := []
 	for i in 3:
 		if _fire_held(i):
@@ -624,19 +733,97 @@ func _push_out(p: Vector2, r: float, prop: Dictionary) -> Vector2:
 
 
 func _fire(dirs: Array) -> void:
+	var id: String = pl.gun
+	if id != "pistol" and pl.guns.get(id, 0) <= 0:
+		_out_of_ammo()
+		id = "pistol"
+	var g: Dictionary = GUNS[id]
+	var shotgun := id == "shotgun"
+	var reach: float = g.range + (80.0 if shotgun else 150.0) * pl.gun_lv
 	for i in dirs:
+		if id != "pistol":
+			if pl.guns[id] <= 0:
+				break
+			pl.guns[id] -= 1
 		var d: Vector2 = DIRS[i]
 		var origin: Vector2 = pl.pos + Vector2(d.x * 14.0 + 4.0, -20.0)
-		var offs := [-7.0, 7.0] if pl.twin else [0.0]
-		for o in offs:
-			pbul.append({"pos": origin + d.orthogonal() * o, "vel": d * BULLET_SPEED, "life": (560.0 + 150.0 * pl.gun_lv) / BULLET_SPEED})
-	pl.fire_cd = 0.09 if pl.badge > 0.0 else 0.17
-	pl.flash = 0.07
-	play("shot", -4.0)
+		var n: int = g.get("pellets", 1) + (2 if shotgun and pl.twin else 0)
+		var spread: float = g.get("spread", 0.0)
+		var offs := [-7.0, 7.0] if pl.twin and not shotgun else [0.0]
+		for k in n:
+			var dir := d
+			if n > 1:
+				dir = d.rotated(lerpf(-spread, spread, float(k) / (n - 1)) + randf_range(-0.04, 0.04))
+			elif spread > 0.0:
+				dir = d.rotated(randf_range(-spread, spread))
+			var sp := BULLET_SPEED * (randf_range(0.85, 1.05) if shotgun else 1.0)
+			for o in offs:
+				pbul.append({"pos": origin + dir.orthogonal() * o, "vel": dir * sp, "life": reach / sp, "dmg": g.dmg, "gun": id})
+	pl.fire_cd = g.cd * (0.55 if pl.badge > 0.0 else 1.0)
+	pl.flash = 0.1 if id in ["magnum", "shotgun"] else 0.07
+	match id:
+		"magnum":
+			play("shot", 0.0, 0.75)
+			shake = maxf(shake, 0.12)
+		"shotgun":
+			play("shot", 0.0, 0.6)
+			play("thud", -6.0)
+			shake = maxf(shake, 0.2)
+		"mg":
+			play("shot", -9.0, 1.3)
+		_:
+			play("shot", -4.0)
+	if id != "pistol" and pl.guns[id] <= 0:
+		_out_of_ammo()
+
+
+func _out_of_ammo() -> void:
+	if pl.gun == "pistol":
+		return
+	_text(pl.pos + Vector2(0, -44), "OUT OF AMMO", Color("#ff9b8a"))
+	pl.gun = "pistol"
+
+
+## Next gun that has ammo (the pistol always does).
+func _next_gun() -> void:
+	var i := GUN_ORDER.find(pl.gun)
+	for k in range(1, GUN_ORDER.size() + 1):
+		var g: String = GUN_ORDER[(i + k) % GUN_ORDER.size()]
+		if g == pl.gun:
+			break
+		if pl.guns.has(g) and (g == "pistol" or pl.guns[g] > 0):
+			_pick_gun(g)
+			return
+	if pl.guns.size() == 1:
+		_text(pl.pos + Vector2(0, -44), "BUY GUNS AT THE TRADING POST", Color("#ffe8b0"))
+
+
+func _pick_gun(g: String) -> void:
+	if not pl.guns.has(g) or g == pl.gun:
+		return
+	if g != "pistol" and pl.guns[g] <= 0:
+		_text(pl.pos + Vector2(0, -44), "NO %s AMMO" % GUNS[g].name, Color("#ff9b8a"))
+		return
+	pl.gun = g
+	pl.fire_cd = maxf(pl.fire_cd, 0.12)
+	_text(pl.pos + Vector2(0, -44), GUNS[g].name, Color("#ffe8b0"))
+	play("pick", -10.0, 0.8)
 
 
 func _hurt_player() -> void:
 	if pl.inv > 0.0 or pl.badge > 0.0 or pl.dead or screen != "play":
+		return
+	if pl.horse > 0:   # the horse takes the hit
+		pl.horse -= 1
+		pl.inv = 1.4
+		shake = 0.6
+		play("hurt", -2.0, 1.3)
+		_burst(pl.pos, Color("#8a5a32"), 12, "debris")
+		if pl.horse == 0:
+			_text(pl.pos + Vector2(0, -44), "YOUR HORSE BOLTED!", Color("#ff9b8a"))
+			_burst(pl.pos, Color(0.85, 0.75, 0.6, 0.5), 10, "smoke")
+		else:
+			_text(pl.pos + Vector2(0, -44), "HORSE HIT", Color("#ffb4a8"))
 		return
 	pl.hp -= 1
 	pl.inv = 1.6
@@ -762,8 +949,12 @@ func _kill(e: Dictionary) -> void:
 	_hat(e.pos, LOOKS[e.kind].hat)
 	_burst(e.pos, Color("#d6b07a"), 8, "dust")
 	play("down")
-	if randf() < 0.1:
-		pickups.append({"kind": "coin", "pos": e.pos, "t": 0.0})
+	if randf() < 0.6:
+		pickups.append({"kind": "coin", "val": DROP[e.kind] * (loop + 1), "pos": e.pos, "t": 0.0})
+	var owned: Array = pl.guns.keys().filter(func(g: String) -> bool: return g != "pistol")
+	if not owned.is_empty() and randf() < 0.35:
+		var w: String = pl.gun if pl.gun != "pistol" and randf() < 0.6 else owned[randi() % owned.size()]
+		pickups.append({"kind": "ammo", "w": w, "pos": e.pos + Vector2(22, 10), "t": 0.0})
 
 
 func _update_bullets(dt: float) -> void:
@@ -779,7 +970,7 @@ func _update_bullets(dt: float) -> void:
 				b.life = 0.0
 				_burst(b.pos, Color("#f2d49b"), 4, "spark")
 				if p.hp > 0:
-					p.hp -= 1
+					p.hp -= mini(p.hp, b.get("dmg", 1))
 					p.hit = 1.0
 					play("thud", -8.0)
 					if p.hp == 0:
@@ -789,7 +980,7 @@ func _update_bullets(dt: float) -> void:
 				continue
 			if (b.pos - e.pos).length() < FOES[e.kind].r:
 				b.life = 0.0
-				e.hp -= 1
+				e.hp -= b.get("dmg", 1)
 				e.hit = 1.0
 				_burst(b.pos, Color("#ffe8a3"), 5, "spark")
 				if e.hp <= 0:
@@ -806,7 +997,7 @@ func _update_bullets(dt: float) -> void:
 		if b.life > 0.0 and not boss.is_empty() and boss.state == "fight":
 			if (b.pos - boss.pos).length() < BOSSES[boss.key].r:
 				b.life = 0.0
-				boss.hp -= 1.0
+				boss.hp -= float(b.get("dmg", 1))
 				boss.hit = 1.0
 				_burst(b.pos, Color("#ffe8a3"), 5, "spark")
 				play("hit", -8.0)
@@ -834,7 +1025,7 @@ func _break_prop(p: Dictionary) -> void:
 	_burst(p.pos, Color(0.8, 0.75, 0.65, 0.6), 6, "smoke")
 	play("thud")
 	var r := randf()
-	var kind := "coin"
+	var kind := "bag"
 	if r < 0.14:
 		kind = "heart"
 	elif r < 0.30:
@@ -879,9 +1070,20 @@ func _update_pickups(dt: float) -> void:
 		if (p.pos - pl.pos).length() < 34.0 and not pl.dead:
 			p.dead = true
 			var info: Dictionary = PICKS[p.kind]
+			var label: String = info.label
 			match p.kind:
 				"coin":
-					score += 200
+					cash += p.val
+					score += 25
+					label = "+$%d" % p.val
+				"bag":
+					cash += 40
+					score += 100
+				"ammo":
+					var w: String = p.w
+					var g: Dictionary = GUNS[w]
+					pl.guns[w] = mini(pl.guns.get(w, 0) + int(g.pick), int(g.max))
+					label = "%s +%d" % [g.name, g.pick]
 				"heart":
 					pl.hp = mini(pl.hp + 1, 5)
 				"boots":
@@ -892,9 +1094,9 @@ func _update_pickups(dt: float) -> void:
 					pl.twin = true
 				"badge":
 					pl.badge = 8.0
-			_text(p.pos + Vector2(0, -24), info.label, info.col)
+			_text(p.pos + Vector2(0, -24), label, info.col)
 			_burst(p.pos, info.col, 10, "spark")
-			play("pick" if p.kind == "coin" else "power")
+			play("pick" if p.kind in ["coin", "bag", "ammo"] else "power")
 	var bottom := field_h - dist + 40.0
 	pickups = pickups.filter(func(p: Dictionary) -> bool: return not p.get("dead", false) and p.pos.y < bottom and p.t < 14.0)
 
@@ -914,6 +1116,119 @@ func _update_weeds(dt: float) -> void:
 	weeds = weeds.filter(func(w: Dictionary) -> bool: return not w.get("dead", false))
 
 
+# ------------------------------------------------------------------ the trading post
+
+func _open_shop() -> void:
+	screen = "shop"
+	shop_sel = 0
+	shop_t = 0.0
+	shop_msg = ""
+	fingers.clear()
+	stick = Vector2.ZERO
+	ebul.clear()
+	bombs.clear()
+	_send_foes_away()
+	play("power")
+
+
+func _close_shop() -> void:
+	screen = "play"
+	shop_done = true
+	if phase == "shop":
+		phase = "run"
+	pl.pos = Vector2(pl.pos.x, maxf(pl.pos.y, shop.pos.y + shop.half.y + 40.0))
+	pl.inv = 1.2
+	pl.fire_cd = 0.3
+	banner = "GOOD LUCK, MARSHAL"
+	banner_t = 1.6
+
+
+## The rows of the shop: [id, title, description, price (0 = cannot buy), note shown instead of the price].
+func _shop_items() -> Array:
+	var out := []
+	for g in ["magnum", "shotgun", "mg"]:
+		var info: Dictionary = GUNS[g]
+		if not pl.guns.has(g):
+			out.append([g, info.name, "%s. %d rounds." % [info.desc, info.buy], info.price, ""])
+		elif pl.guns[g] < info.max:
+			out.append([g, info.name + " AMMO", "Fill up to %d rounds (now %d)." % [info.max, pl.guns[g]], info.refill, ""])
+		else:
+			out.append([g, info.name, "Full of ammo.", 0, "FULL"])
+	if pl.horse <= 0:
+		out.append(["horse", "HORSE", "Rides faster and takes %d hits for you." % HORSE_HP, HORSE_PRICE, ""])
+	elif pl.horse < HORSE_HP:
+		out.append(["horse", "MEND HORSE", "Back to %d hits (now %d)." % [HORSE_HP, pl.horse], HORSE_MEND, ""])
+	else:
+		out.append(["horse", "HORSE", "Fit and ready.", 0, "OWNED"])
+	out.append(["leave", "LEAVE", "Back to the street.", 0, ""])
+	return out
+
+
+func _buy(i: int) -> void:
+	var items := _shop_items()
+	if i < 0 or i >= items.size():
+		return
+	var it: Array = items[i]
+	var id: String = it[0]
+	if id == "leave":
+		_close_shop()
+		return
+	var price: int = it[3]
+	if price <= 0:
+		_shop_say(it[4] if it[4] != "" else "SOLD OUT", false)
+		return
+	if cash < price:
+		_shop_say("NOT ENOUGH MONEY", false)
+		return
+	cash -= price
+	if id == "horse":
+		pl.horse = HORSE_HP
+		_shop_say("SADDLED UP!", true)
+	else:
+		var g: Dictionary = GUNS[id]
+		var had: bool = pl.guns.has(id)
+		pl.guns[id] = int(g.max) if had else int(g.buy)
+		pl.gun = id
+		_shop_say("%s %s" % [g.name, "REFILLED" if had else "BOUGHT"], true)
+
+
+func _shop_say(msg: String, ok: bool) -> void:
+	shop_msg = msg
+	shop_ok = ok
+	shop_msg_t = 1.8
+	play("power" if ok else "thud", 0.0 if ok else -4.0)
+
+
+func _update_shop(dt: float) -> void:
+	shop_t += dt
+	shop_msg_t -= dt
+	var n := _shop_items().size()
+	if Input.is_action_just_pressed("up"):
+		shop_sel = (shop_sel + n - 1) % n
+		play("pick", -12.0, 1.4)
+	elif Input.is_action_just_pressed("down"):
+		shop_sel = (shop_sel + 1) % n
+		play("pick", -12.0, 1.4)
+	elif shop_t > 0.3 and Input.is_action_just_pressed("ok"):
+		_buy(shop_sel)
+	elif Input.is_action_just_pressed("pause"):
+		_close_shop()
+
+
+func _shop_row(i: int) -> Rect2:
+	return Rect2(54, field_h * 0.08 + 150.0 + i * 88.0, W - 108, 80)
+
+
+func _shop_tap(p: Vector2) -> void:
+	if shop_t < 0.3:
+		return
+	for i in _shop_items().size():
+		if _shop_row(i).has_point(p):
+			shop_sel = i
+			_buy(i)
+			return
+
+
 # ------------------------------------------------------------------ bosses
 
 func _spawn_boss() -> void:
@@ -922,6 +1237,10 @@ func _spawn_boss() -> void:
 	var hp: float = b.hp * (1.0 + 0.35 * loop)
 	boss = {"key": key, "pos": Vector2(W / 2.0, -dist - 120.0), "hp": hp, "max": hp, "t": 0.0, "st": 0.0, "state": "enter",
 		"fire": 1.5, "fire2": 4.0, "hit": 0.0, "ang": 0.0, "sweep": 0.0, "down_t": 0.0}
+	_send_foes_away()
+
+
+func _send_foes_away() -> void:
 	for e in enemies:
 		if e.state != "dying":
 			e.state = "leave" if e.kind in ["outlaw", "dynamite", "knife"] else e.state
@@ -1002,11 +1321,16 @@ func _explode_fx(p: Vector2) -> void:
 	parts.append({"kind": "ring", "p": p, "v": Vector2.ZERO, "life": 0.35, "max": 0.35, "col": Color("#ffe8a3"), "s": 50.0, "rot": 0.0, "rv": 0.0})
 
 
+func _bounty_cash(key: String) -> int:
+	return int(BOSSES[key].bounty / 50) * (loop + 1)
+
+
 func _boss_down() -> void:
 	var info: Dictionary = BOSSES[boss.key]
 	boss.state = "dead"
-	var bounty: int = info.bounty * (loop + 1)
-	score += bounty
+	score += info.bounty * (loop + 1)
+	var bounty := _bounty_cash(boss.key)
+	cash += bounty
 	banner = "BOUNTY  $%d" % bounty
 	banner_t = 3.5
 	phase = "clear"
@@ -1093,6 +1417,8 @@ func _draw() -> void:
 			"wagon":
 				draw_rect(Rect2(p.pos - Vector2(32, 62) + sd, Vector2(64, 124)), Art.SHADOW)
 				Art.wagon(self, p.pos, p.hit)
+			"shop":
+				_draw_shop_stall(p, sd)
 	for p in pickups:
 		_draw_pickup(p)
 	for w in weeds:
@@ -1104,10 +1430,15 @@ func _draw() -> void:
 		_draw_boss(sd)
 	if screen != "title" and not pl.dead:
 		if not (pl.inv > 0.0 and fmod(t, 0.14) < 0.07):
-			Art.shadow(self, pl.pos + Vector2(0, 6), 16, 10, sd)
+			var riding: bool = pl.horse > 0
+			Art.shadow(self, pl.pos + Vector2(0, 6), 18 if riding else 16, 34 if riding else 10, sd)
 			if pl.badge > 0.0:
 				draw_circle(pl.pos, 30.0 + sin(t * 10.0) * 3.0, Color(1, 0.9, 0.4, 0.25))
-			Art.gunslinger(self, pl.pos, Vector2(0, -1), pl.aim, pl.walk, LOOKS.player, 1.4, pl.flash)
+			if riding:
+				draw_set_transform(wo + pl.pos + Vector2(0, 6), PI, Vector2.ONE * 1.4)
+				Art.horse(self, Vector2.ZERO, horse_t, Color("#a8743e"), 0.0)
+				draw_set_transform(wo, 0.0, Vector2.ONE)
+			Art.gunslinger(self, pl.pos, Vector2(0, -1), pl.aim, 0.0 if riding else pl.walk, LOOKS.player, 1.4, pl.flash)
 	for b in bombs:
 		var k: float = b.t / b.dur
 		var p: Vector2 = (b.from as Vector2).lerp(b.to, k)
@@ -1124,8 +1455,11 @@ func _draw() -> void:
 		draw_set_transform(wo, 0.0, Vector2.ONE)
 	for b in pbul:
 		var d: Vector2 = (b.vel as Vector2).normalized()
-		draw_line(b.pos - d * 22.0, b.pos, Color(1, 0.9, 0.5, 0.35), 4.0, true)
-		draw_line(b.pos - d * 9.0, b.pos, Color("#fff4c2"), 3.0, true)
+		var big: bool = b.get("gun", "") == "magnum"
+		var small: bool = b.get("gun", "") == "shotgun"
+		var tail := 30.0 if big else (12.0 if small else 22.0)
+		draw_line(b.pos - d * tail, b.pos, Color(1, 0.9, 0.5, 0.35), 7.0 if big else 4.0, true)
+		draw_line(b.pos - d * (tail * 0.4), b.pos, Color("#fff4c2"), 5.0 if big else (2.5 if small else 3.0), true)
 	for b in ebul:
 		_draw_ebullet(b)
 	_draw_parts()
@@ -1259,6 +1593,44 @@ func _draw_decor(sd: Vector2) -> void:
 					draw_line(d.pos + Vector2(wx, 0), d.pos + Vector2(wx, -300), Color(0.15, 0.12, 0.12, 0.55), 1.0, true)
 
 
+func _draw_shop_stall(p: Dictionary, sd: Vector2) -> void:
+	var c: Vector2 = p.pos
+	draw_rect(Rect2(c + Vector2(-100, -96) + sd, Vector2(200, 130)), Art.SHADOW)
+	# back wall with shelves of guns
+	draw_rect(Rect2(c + Vector2(-96, -92), Vector2(192, 70)), Color("#6b4a2e"))
+	draw_rect(Rect2(c + Vector2(-90, -86), Vector2(180, 58)), Color("#8a6440"))
+	for row in 2:
+		var y := c.y - 74.0 + row * 26.0
+		draw_line(Vector2(c.x - 88, y + 12), Vector2(c.x + 88, y + 12), Color("#4a3220"), 3.0)
+		for k in 5:
+			var gx := c.x - 70.0 + k * 35.0
+			draw_line(Vector2(gx - 12, y + 6), Vector2(gx + 12, y + 2), Color("#2b2b33"), 4.0, true)
+			draw_line(Vector2(gx - 12, y + 6), Vector2(gx - 4, y + 9), Color("#6b4222"), 5.0, true)
+	# the shopkeeper behind the counter
+	Art.gunslinger(self, c + Vector2(28, -16), Vector2(0, 1), Vector2(0, 1), 0.0,
+		{"hat": Color("#e9d6a8"), "shirt": Color("#f4efe6"), "pants": Color("#3a3226"), "bandana": Color(0, 0, 0, 0), "hair": Color("#8a8a8a")}, 1.25)
+	# striped awning
+	for k in 8:
+		draw_rect(Rect2(c + Vector2(-100 + k * 25, -108), Vector2(25, 26)), Color("#b7322c") if k % 2 == 0 else Color("#f4efe6"))
+	for k in 8:
+		draw_circle(c + Vector2(-87.5 + k * 25, -82), 12.5, Color("#b7322c") if k % 2 == 0 else Color("#f4efe6"))
+	_label("TRADING POST", c + Vector2(0, -114), 22, Color("#ffe8b0"), HORIZONTAL_ALIGNMENT_CENTER, 6, false, self)
+	# the counter
+	draw_rect(Rect2(c - p.half - Vector2(0, 4), p.half * 2.0 + Vector2(0, 8)), Color("#4a3220"))
+	draw_rect(Rect2(c - p.half, p.half * 2.0), Color("#9a6a3e"))
+	draw_rect(Rect2(c - p.half, Vector2(p.half.x * 2.0, 10)), Color("#b98a52"))
+	for k in 6:
+		var x: float = c.x - p.half.x + 16.0 + k * 30.0
+		draw_line(Vector2(x, c.y - p.half.y + 12), Vector2(x, c.y + p.half.y), Color("#7a5232"), 2.0)
+	draw_circle(c + Vector2(-50, -p.half.y + 4), 8.0, Color("#ffd166"))
+	_label("$", c + Vector2(-50, -p.half.y + 10), 16, Color("#8a5a00"), HORIZONTAL_ALIGNMENT_CENTER, 0, false, self)
+	if not shop_done and screen != "title":
+		var b := absf(sin(t * 4.0)) * 10.0
+		var a := c + Vector2(0, p.half.y + 26 + b)
+		draw_colored_polygon(PackedVector2Array([a, a + Vector2(-14, 18), a + Vector2(14, 18)]), Color("#ffd166"))
+		_label("SHOP HERE", a + Vector2(0, 46), 20, Color("#ffe8b0"), HORIZONTAL_ALIGNMENT_CENTER, 5, false, self)
+
+
 func _draw_foe(e: Dictionary, sd: Vector2) -> void:
 	var white: float = e.hit
 	var p: Vector2 = e.pos
@@ -1390,6 +1762,18 @@ func _draw_pickup(p: Dictionary) -> void:
 			draw_circle(pos, 11.0, Color("#b8860b"))
 			draw_circle(pos, 9.0, Color("#ffd166"))
 			_label("$", pos + Vector2(0, 6), 16, Color("#8a5a00"), HORIZONTAL_ALIGNMENT_CENTER, 0, false)
+		"bag":
+			Art.ellipse(self, pos + Vector2(0, 3), 13, 11, Color("#8a6a3e"))
+			Art.ellipse(self, pos + Vector2(-1, 2), 11, 9, Color("#b8935a"))
+			draw_rect(Rect2(pos + Vector2(-5, -12), Vector2(10, 6)), Color("#8a6a3e"))
+			draw_line(pos + Vector2(-6, -7), pos + Vector2(6, -7), Color("#5a3a22"), 2.0)
+			_label("$", pos + Vector2(0, 9), 15, Color("#5a3a00"), HORIZONTAL_ALIGNMENT_CENTER, 0, false, self)
+		"ammo":
+			draw_rect(Rect2(pos - Vector2(13, 9), Vector2(26, 18)), Color("#4f5a3a"))
+			draw_rect(Rect2(pos - Vector2(11, 7), Vector2(22, 14)), Color("#6f7a4a"))
+			for k in 3:
+				draw_rect(Rect2(pos + Vector2(-8 + k * 6, -14), Vector2(4, 8)), Color("#e0b04a"))
+			_label(GUNS[p.w].name.left(1), pos + Vector2(0, 6), 14, Color("#fff4c2"), HORIZONTAL_ALIGNMENT_CENTER, 0, false, self)
 		"heart":
 			draw_circle(pos + Vector2(-5, -3), 7.0, Color("#e63946"))
 			draw_circle(pos + Vector2(5, -3), 7.0, Color("#e63946"))
@@ -1475,6 +1859,10 @@ func _draw_hud() -> void:
 			_draw_bar()
 			_card("PAUSED", "TAP OR PRESS P TO CONTINUE")
 			return
+		"shop":
+			_draw_bar()
+			_draw_shop()
+			return
 	_draw_bar()
 	if phase == "poster" and screen == "play":
 		_draw_poster()
@@ -1502,8 +1890,15 @@ func _draw_bar() -> void:
 	var c := hud
 	c.draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(W, 0), Vector2(W, 110), Vector2(0, 110)]),
 		PackedColorArray([Color(0.08, 0.04, 0.03, 0.6), Color(0.08, 0.04, 0.03, 0.6), Color(0.08, 0.04, 0.03, 0), Color(0.08, 0.04, 0.03, 0)]))
-	_label("$%d" % score, Vector2(22, 44), 32, Color("#ffe8b0"))
-	_label("BEST $%d" % maxi(best, score), Vector2(22, 72), 18, Color(1, 1, 1, 0.75))
+	_label("$%d" % cash, Vector2(22, 44), 32, Color("#ffd166"))
+	_label("SCORE %d   BEST %d" % [score, maxi(best, score)], Vector2(22, 72), 18, Color(1, 1, 1, 0.75))
+	var g: Dictionary = GUNS[pl.gun]
+	_label("%s  %s" % [g.name, "INF" if pl.gun == "pistol" else str(pl.guns[pl.gun])], Vector2(22, 104), 20, Color("#c8e66a") if pl.gun != "pistol" else Color(1, 1, 1, 0.85))
+	if pl.horse > 0:
+		for i in pl.horse:
+			var hp := Vector2(W - 40.0 - i * 26.0, 100)
+			c.draw_arc(hp, 8.0, PI * 0.15, PI * 1.85, 12, Color("#c8ccd4"), 4.0, true)
+		_label("HORSE", Vector2(W - 40.0 - pl.horse * 26.0, 106), 16, Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_RIGHT)
 	var hx := W - (110.0 if touch else 40.0)
 	for i in maxi(pl.hp, 0):
 		var p := Vector2(hx - i * 30.0, 32)
@@ -1517,7 +1912,7 @@ func _draw_bar() -> void:
 		c.draw_circle(Vector2(W - 44, 32), 22.0, Color(1, 1, 1, 0.15))
 		c.draw_rect(Rect2(W - 51, 23, 5, 18), Color(1, 1, 1, 0.85))
 		c.draw_rect(Rect2(W - 42, 23, 5, 18), Color(1, 1, 1, 0.85))
-	if phase == "run":
+	if phase in ["run", "shop"]:
 		var k := clampf(dist / STAGE_LEN, 0, 1)
 		c.draw_rect(Rect2(W / 2.0 - 100, 96, 200, 6), Color(0, 0, 0, 0.35))
 		c.draw_rect(Rect2(W / 2.0 - 100, 96, 200 * k, 6), Color("#ffd166"))
@@ -1549,7 +1944,7 @@ func _draw_poster() -> void:
 	Art.gunslinger(c, r.position + Vector2(190, 200), Vector2(0, 1), Vector2(0.4, 0.9).normalized(), 0.0, look[STAGES[stage].boss], 3.2)
 	_label(info.name, Vector2(W / 2.0, r.position.y + 340), 34, Color("#3a2416"), HORIZONTAL_ALIGNMENT_CENTER, 2)
 	_label("DEAD OR ALIVE", Vector2(W / 2.0, r.position.y + 380), 22, Color("#6b3a22"), HORIZONTAL_ALIGNMENT_CENTER, 2)
-	_label("$%d REWARD" % (info.bounty * (loop + 1)), Vector2(W / 2.0, r.position.y + 432), 40, Color("#8a2a1a"), HORIZONTAL_ALIGNMENT_CENTER, 2)
+	_label("$%d REWARD" % _bounty_cash(STAGES[stage].boss), Vector2(W / 2.0, r.position.y + 432), 40, Color("#8a2a1a"), HORIZONTAL_ALIGNMENT_CENTER, 2)
 	c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -1565,9 +1960,9 @@ func _draw_title() -> void:
 	if fmod(t, 1.0) < 0.7:
 		_label("TAP TO RIDE" if touch else "PRESS SPACE TO RIDE", Vector2(W / 2.0, y + 470), 40, Color("#ffd166"), HORIZONTAL_ALIGNMENT_CENTER, 10)
 	if best > 0:
-		_label("BEST  $%d" % best, Vector2(W / 2.0, y + 520), 26, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
-	var lines := ["Joystick: walk.  Three buttons: shoot up-left, up, up-right.", "Hold two at once to fire both ways.  Shoot barrels for loot."] if touch else \
-		["Arrows / WASD: walk", "Z / X / C (or J / K / L): shoot up-left, up, up-right", "Hold two at once to fire both ways.  Shoot barrels for loot.", "P: pause    M: mute    F11: fullscreen"]
+		_label("BEST  %d" % best, Vector2(W / 2.0, y + 520), 26, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	var lines := ["Joystick: walk.  Three buttons: shoot up-left, up, up-right.", "Gun button: switch weapon.  Spend your $ at the trading post."] if touch else \
+		["Arrows / WASD: walk", "Z / X / C (or J / K / L): shoot up-left, up, up-right", "Q / Tab or 1-4: switch weapon.  Spend your $ at the trading post.", "P: pause    M: mute    F11: fullscreen"]
 	for i in lines.size():
 		_label(lines[i], Vector2(W / 2.0, field_h - 150 + i * 30 - (lines.size() - 2) * 30), 20, Color(1, 1, 1, 0.9), HORIZONTAL_ALIGNMENT_CENTER)
 
@@ -1611,3 +2006,82 @@ func _draw_panel() -> void:
 		c.draw_line(p - d * 18.0, p + d * 16.0, Color.WHITE, 6.0, true)
 		c.draw_colored_polygon(PackedVector2Array([p + d * 26.0, p + d * 10.0 + d.orthogonal() * 12.0, p + d * 10.0 - d.orthogonal() * 12.0]), Color.WHITE)
 	_label("FIRE", fb[1] + Vector2(0, 78), 18, Color("#e9d6a8"), HORIZONTAL_ALIGNMENT_CENTER)
+	var sb := _swap_button()
+	var on_s := held.has("swap")
+	c.draw_circle(sb + Vector2(0, 4), 42.0, Color(0, 0, 0, 0.35))
+	c.draw_circle(sb, 42.0, Color("#6b4a2e") if on_s else Color("#8a5a32"))
+	c.draw_circle(sb - Vector2(3, 3), 36.0, Color("#a8743e") if not on_s else Color("#8a5a32"))
+	_draw_gun_icon(c, sb, pl.gun, 1.2)
+	_label("SWITCH", sb + Vector2(0, 66), 16, Color("#e9d6a8"), HORIZONTAL_ALIGNMENT_CENTER)
+	if pl.guns.size() > 1:
+		var nx := 0
+		for g in GUN_ORDER:
+			if pl.guns.has(g):
+				c.draw_circle(sb + Vector2(-((pl.guns.size() - 1) * 7.0) + nx * 14.0, 50), 4.0, Color("#ffd166") if g == pl.gun else Color(1, 1, 1, 0.35))
+				nx += 1
+
+
+func _draw_gun_icon(c: CanvasItem, p: Vector2, id: String, k := 1.0) -> void:
+	var steel := Color("#2b2b33")
+	var wood := Color("#6b4222")
+	match id:
+		"pistol":
+			c.draw_line(p + Vector2(-8, -3) * k, p + Vector2(12, -3) * k, steel, 5.0 * k, true)
+			c.draw_line(p + Vector2(-8, -2) * k, p + Vector2(-13, 10) * k, wood, 7.0 * k, true)
+		"magnum":
+			c.draw_line(p + Vector2(-10, -4) * k, p + Vector2(18, -4) * k, Color("#4a4a58"), 6.0 * k, true)
+			c.draw_circle(p + Vector2(-4, -2) * k, 5.0 * k, Color("#4a4a58"))
+			c.draw_line(p + Vector2(-10, -2) * k, p + Vector2(-15, 11) * k, wood, 8.0 * k, true)
+		"shotgun":
+			c.draw_line(p + Vector2(-6, -5) * k, p + Vector2(22, -5) * k, steel, 4.0 * k, true)
+			c.draw_line(p + Vector2(-6, -1) * k, p + Vector2(22, -1) * k, steel, 4.0 * k, true)
+			c.draw_line(p + Vector2(-6, -2) * k, p + Vector2(-22, 6) * k, wood, 8.0 * k, true)
+		"mg":
+			c.draw_line(p + Vector2(-14, -3) * k, p + Vector2(22, -3) * k, steel, 6.0 * k, true)
+			for i in 3:
+				c.draw_line(p + Vector2(6 + i * 5, -8) * k, p + Vector2(6 + i * 5, 2) * k, Color("#5a5a66"), 2.0 * k)
+			c.draw_circle(p + Vector2(-4, 6) * k, 7.0 * k, Color("#4a4a58"))
+			c.draw_line(p + Vector2(-14, -2) * k, p + Vector2(-22, 6) * k, wood, 7.0 * k, true)
+		"horse":
+			c.draw_arc(p, 13.0 * k, PI * 0.15, PI * 1.85, 16, Color("#c8ccd4"), 6.0 * k, true)
+			for i in 3:
+				var a := PI * (0.45 + i * 0.55)
+				c.draw_circle(p + Vector2(cos(a), sin(a)) * 13.0 * k, 1.6 * k, Color("#4a4a58"))
+		"leave":
+			c.draw_line(p + Vector2(-14, 0) * k, p + Vector2(12, 0) * k, Color("#3a2416"), 5.0 * k, true)
+			c.draw_colored_polygon(PackedVector2Array([p + Vector2(-18, 0) * k, p + Vector2(-6, -10) * k, p + Vector2(-6, 10) * k]), Color("#3a2416"))
+
+
+func _draw_shop() -> void:
+	var c := hud
+	c.draw_rect(Rect2(0, 0, W, field_h), Color(0.1, 0.04, 0.02, 0.55))
+	var items := _shop_items()
+	var top := field_h * 0.08
+	var r := Rect2(30, top, W - 60, 150.0 + items.size() * 88.0 + 70.0)
+	c.draw_rect(r.grow(6), Color("#3a2416"))
+	c.draw_rect(r, Color("#e9d6a8"))
+	c.draw_rect(r.grow(-8), Color("#b98a52"), false, 3.0)
+	_label("TRADING POST", Vector2(W / 2.0, top + 66), 48, Color("#3a2416"), HORIZONTAL_ALIGNMENT_CENTER, 2)
+	_label("YOUR MONEY  $%d" % cash, Vector2(W / 2.0, top + 112), 28, Color("#8a5a00"), HORIZONTAL_ALIGNMENT_CENTER, 2)
+	for i in items.size():
+		var it: Array = items[i]
+		var row := _shop_row(i)
+		var sel := i == shop_sel
+		var price: int = it[3]
+		var can: bool = price > 0 and cash >= price
+		c.draw_rect(row, Color("#f6e7c4") if sel else Color("#dcc490"))
+		if sel:
+			c.draw_rect(row, Color("#8a2a1a"), false, 4.0)
+		var icon := Vector2(row.position.x + 46, row.get_center().y)
+		c.draw_circle(icon, 30.0, Color("#c9ad78"))
+		_draw_gun_icon(c, icon, it[0], 1.3)
+		_label(it[1], Vector2(row.position.x + 92, row.position.y + 34), 26, Color("#3a2416"), HORIZONTAL_ALIGNMENT_LEFT, 2)
+		_label(it[2], Vector2(row.position.x + 92, row.position.y + 62), 17, Color("#5a3a22"), HORIZONTAL_ALIGNMENT_LEFT, 1)
+		var tag: String = it[4] if it[4] != "" else ("$%d" % price if price > 0 else "")
+		var col := Color("#2f7a4a") if can else (Color("#8a2a1a") if price > 0 else Color("#6b5a44"))
+		_label(tag, Vector2(row.end.x - 16, row.position.y + 48), 30, col, HORIZONTAL_ALIGNMENT_RIGHT, 2)
+	var foot := r.end.y - 28
+	if shop_msg_t > 0.0:
+		_label(shop_msg, Vector2(W / 2.0, foot), 26, Color("#2f7a4a") if shop_ok else Color("#8a2a1a"), HORIZONTAL_ALIGNMENT_CENTER, 2)
+	else:
+		_label("TAP AN ITEM TO BUY IT" if touch else "UP / DOWN TO CHOOSE,  SPACE TO BUY,  ESC TO LEAVE", Vector2(W / 2.0, foot), 18, Color("#5a3a22"), HORIZONTAL_ALIGNMENT_CENTER, 1)
