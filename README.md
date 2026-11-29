@@ -1,7 +1,8 @@
 # Sundown Showdown
 
-An original vertical-scrolling western shooter made in Godot 4.5. You're a marshal walking up through a
-frontier town, a red-rock canyon and a railyard at sunset. You fire up-left, up and up-right at the
+An original vertical-scrolling western shooter made in Godot 4.5. You're a marshal walking up through six
+stages: a frontier town, a red-rock canyon, a railyard, a silver mine, a bone-dry desert and a renegade fort, as
+the sun goes down. You fire up-left, up and up-right at the
 outlaws, and a wanted outlaw waits at the end of each stage.
 
 ![icon](icon.png)
@@ -13,6 +14,9 @@ outlaws, and a wanted outlaw waits at the end of each stage.
 - The street scrolls on its own. Walk around it and shoot in three directions. Hold two fire buttons at
   once to fire both ways.
 - Barrels, crates, rocks and wagons are cover: bullets stop at them, both yours and the outlaws'.
+- Pick a difficulty on the title screen: **easy** (five hearts, slower outlaws, softer bosses, more money),
+  **normal** or **hard** (faster bullets, more outlaws, tougher bosses). Each difficulty keeps its own best score.
+- Loot near you is pulled to you like a magnet.
 - Outlaws drop **money** and, once you own a bought gun, **ammo boxes**. Each boss bounty pays money too.
 - Halfway up each stage the street stops at the **trading post**. Walk up to the counter to shop:
   - **magnum** (three times the damage, longer reach);
@@ -39,7 +43,10 @@ outlaws, and a wanted outlaw waits at the end of each stage.
   1. **Blackjack Mae** behind her card table, throwing fans and rings of cards.
   2. **Ironhide Jack** with a gatling cart that sweeps the canyon, and dynamite once he's hurt.
   3. **The Conductor** racing a handcar along the rails, firing and throwing dynamite.
-- Collecting all three bounties wins the game. You can then ride again, with tougher outlaws and
+  4. **Powder Pete** on his ore cart, lobbing dynamite and scattering rock.
+  5. **The Vulture** circling on horseback with quick bursts and a spinning spray.
+  6. **General Havoc** behind a cannon, with bursting cannonballs, musket volleys and, once hurt, a sweeping barrage.
+- Collecting all six bounties wins the game. You can then ride again, with tougher outlaws and
   bigger bounties. Your best score is saved.
 
 | | Keyboard | Controller | Touch |

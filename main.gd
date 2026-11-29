@@ -20,7 +20,25 @@ const STAGES := [
 	{"name": "SUNDOWN RAILYARD", "theme": "rail", "ground": Color("#b98a68"), "ground2": Color("#9e7154"), "tint": Color(1.0, 0.8, 0.74),
 		"margin": [150.0, 120.0], "shadow": Vector2(24, 9), "boss": "conductor",
 		"groups": {"outlaws": 3, "flank": 3, "knives": 2, "riflemen": 3, "dynamite": 2, "riders": 3}},
+	{"name": "SILVER CREEK MINE", "theme": "mine", "ground": Color("#9a8a78"), "ground2": Color("#82725f"), "tint": Color(0.92, 0.9, 0.96),
+		"margin": [124.0, 124.0], "shadow": Vector2(10, 9), "boss": "pete", "glow": 0.06,
+		"groups": {"outlaws": 3, "flank": 2, "knives": 3, "riflemen": 3, "dynamite": 3, "riders": 1}},
+	{"name": "DRY BONES DESERT", "theme": "desert", "ground": Color("#e8cc92"), "ground2": Color("#d6b47a"), "tint": Color(1.0, 0.86, 0.74),
+		"margin": [96.0, 96.0], "shadow": Vector2(20, 8), "boss": "vulture", "glow": 0.3,
+		"groups": {"outlaws": 3, "flank": 3, "knives": 2, "riflemen": 2, "dynamite": 1, "riders": 4}},
+	{"name": "FORT RENEGADE", "theme": "fort", "ground": Color("#a88a66"), "ground2": Color("#927352"), "tint": Color(0.86, 0.74, 0.84),
+		"margin": [140.0, 140.0], "shadow": Vector2(28, 10), "boss": "havoc", "glow": 0.42,
+		"groups": {"outlaws": 4, "flank": 3, "knives": 2, "riflemen": 4, "dynamite": 2, "riders": 2}},
 ]
+## How hard the outlaws push: player hearts, enemy bullet speed, how fast they shoot (pace), the gap between
+## attacks, boss health and how much money they drop.
+const DIFFS := ["easy", "normal", "hard"]
+const DIFF := {
+	"easy": {"name": "EASY", "hp": 5, "shot": 0.8, "pace": 0.75, "gap": 1.3, "boss": 0.7, "drop": 1.25},
+	"normal": {"name": "NORMAL", "hp": 3, "shot": 1.0, "pace": 1.0, "gap": 1.0, "boss": 1.0, "drop": 1.0},
+	"hard": {"name": "HARD", "hp": 3, "shot": 1.2, "pace": 1.25, "gap": 0.75, "boss": 1.35, "drop": 0.85},
+}
+const MAGNET := 150.0                 # pickups within this distance fly to the player
 const FOES := {
 	"outlaw": {"hp": 1, "r": 18.0, "score": 100},
 	"rifleman": {"hp": 2, "r": 18.0, "score": 200},
@@ -40,6 +58,17 @@ const BOSSES := {
 	"mae": {"name": "BLACKJACK MAE", "hp": 45.0, "r": 36.0, "bounty": 5000, "y": 0.2},
 	"jack": {"name": "IRONHIDE JACK", "hp": 70.0, "r": 46.0, "bounty": 8000, "y": 0.19},
 	"conductor": {"name": "THE CONDUCTOR", "hp": 90.0, "r": 40.0, "bounty": 12000, "y": 0.15},
+	"pete": {"name": "POWDER PETE", "hp": 100.0, "r": 40.0, "bounty": 15000, "y": 0.17},
+	"vulture": {"name": "THE VULTURE", "hp": 105.0, "r": 34.0, "bounty": 18000, "y": 0.2},
+	"havoc": {"name": "GENERAL HAVOC", "hp": 140.0, "r": 48.0, "bounty": 25000, "y": 0.15},
+}
+const BOSS_LOOK := {
+	"mae": {"hat": Color("#2a1a30"), "shirt": Color("#9a3a6a"), "pants": Color("#3a1a3a"), "bandana": Color(0, 0, 0, 0), "hair": Color("#c96")},
+	"jack": {"hat": Color("#3a3a40"), "shirt": Color("#8a9098"), "pants": Color("#3a3a40"), "bandana": Color("#2a2a30"), "hair": Color("#222")},
+	"conductor": {"hat": Color("#1e2a4a"), "shirt": Color("#2a3a6a"), "pants": Color("#1e2a4a"), "bandana": Color(0, 0, 0, 0), "hair": Color("#ddd")},
+	"pete": {"hat": Color("#e0b030"), "shirt": Color("#7a5a3a"), "pants": Color("#3a4a6a"), "bandana": Color("#c0392b"), "hair": Color("#9a9a9a")},
+	"vulture": {"hat": Color("#151216"), "shirt": Color("#8a3a26"), "pants": Color("#2a2228"), "bandana": Color("#151216"), "hair": Color("#222")},
+	"havoc": {"hat": Color("#2a2a26"), "shirt": Color("#4a5a3a"), "pants": Color("#2e3426"), "bandana": Color("#d4a83a"), "hair": Color("#ccc")},
 }
 const SIGNS := ["SALOON", "BANK", "HOTEL", "GENERAL STORE", "SHERIFF", "BARBER", "LIVERY", "ASSAY OFFICE", "POST OFFICE", "GUNSMITH", "DRY GOODS", "BATHS"]
 const ROOFS := [Color("#7a5a44"), Color("#5f6b74"), Color("#8a4b3c"), Color("#6b5e4e"), Color("#4f5a48"), Color("#866a50")]
@@ -93,6 +122,8 @@ var shop_msg_t := 0.0
 var shop_ok := false
 var horse_t := 0.0
 var best := 0
+var bests := {"easy": 0, "normal": 0, "hard": 0}
+var diff := "normal"
 var new_best := false
 var pl := {}
 var pbul: Array = []
@@ -165,6 +196,20 @@ func _dev_args() -> void:
 			pl.pos = Vector2(W / 2.0, field_h - 150.0 - dist)
 			enemies.clear()
 			events = events.filter(func(e: Array) -> bool: return e[0] > dist)
+		for k in a.split(" "):
+			if k.begins_with("--stage="):
+				_begin_stage(int(k.substr(8)))
+			if k.begins_with("--diff="):
+				diff = k.substr(7)
+			if k == "--boss":
+				dist = STAGE_LEN
+				shop_done = true
+				events.clear()
+				phase = "boss"
+				_spawn_boss()
+				boss.pos.y = field_h * float(BOSSES[boss.key].y) - dist
+				boss.state = "fight"
+				pl.pos = Vector2(W / 2.0, field_h - 150.0 - dist)
 		if a.contains("--test=guns"):
 			pl.guns = {"pistol": -1, "magnum": 24, "shotgun": 15, "mg": 120}
 			pl.horse = HORSE_HP
@@ -174,7 +219,16 @@ func _dev_args() -> void:
 			pl.pos = shop.pos + Vector2(0, 50)
 			_open_shop()
 			shop_t = 1.0
+		if a.contains("--log"):
+			var tm := Timer.new()
+			tm.wait_time = 3.0
+			tm.autostart = true
+			add_child(tm)
+			tm.timeout.connect(func() -> void: print("pl %s boss %s bul %d | stage %d phase %s screen %s boss %s hp %d horse %d cash %d score %d" % [pl.pos, boss.get("pos", "-"), pbul.size(), 
+				stage, phase, screen, str(boss.get("hp", "-")), pl.hp, pl.horse, cash, score]))
 		for k in a.split(" "):
+			if k.begins_with("--py="):
+				pl.pos.y = field_h * float(k.substr(5)) - dist
 			if k.begins_with("--sel="):
 				shop_sel = int(k.substr(6))
 			if k.begins_with("--keys="):
@@ -250,13 +304,21 @@ func play(n: String, vol := 0.0, pitch := 1.0) -> void:
 func _load() -> void:
 	var cf := ConfigFile.new()
 	if cf.load(SAVE) == OK:
-		best = cf.get_value("game", "best", 0)
+		for d in DIFFS:   # the best score before difficulties existed counts as normal
+			bests[d] = cf.get_value("game", "best_" + d, cf.get_value("game", "best", 0) if d == "normal" else 0)
 		muted = cf.get_value("game", "muted", false)
+		diff = cf.get_value("game", "diff", "normal")
+		if not DIFF.has(diff):
+			diff = "normal"
+	best = bests[diff]
 
 
 func _save() -> void:
 	var cf := ConfigFile.new()
-	cf.set_value("game", "best", best)
+	bests[diff] = maxi(bests[diff], best)
+	for d in DIFFS:
+		cf.set_value("game", "best_" + d, bests[d])
+	cf.set_value("game", "diff", diff)
 	cf.set_value("game", "muted", muted)
 	cf.save(SAVE)
 
@@ -279,7 +341,9 @@ func _input(event: InputEvent) -> void:
 				_stick_at(event.position)
 			elif b == "pause" and screen in ["play", "pause"]:
 				_toggle_pause()
-			elif screen in ["title", "over", "win", "pause"] and b != "pause":
+			elif screen == "title":
+				_title_tap(event.position)
+			elif screen in ["over", "win", "pause"] and b != "pause":
 				_tap()
 		else:
 			if fingers.get(event.index, "") == "stick":
@@ -296,7 +360,9 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if screen == "shop":
 			_shop_tap(event.position)
-		elif screen in ["title", "over", "win", "pause"]:
+		elif screen == "title":
+			_title_tap(event.position)
+		elif screen in ["over", "win", "pause"]:
 			_tap()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if screen == "play" and event.physical_keycode >= KEY_1 and event.physical_keycode <= KEY_4:
@@ -324,6 +390,32 @@ func _notification(what: int) -> void:
 	elif what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		if screen == "play":
 			_toggle_pause()
+
+
+func D() -> Dictionary:
+	return DIFF[diff]
+
+
+func _set_diff(d: String) -> void:
+	if d == diff:
+		return
+	diff = d
+	best = bests[diff]
+	play("pick", -6.0, 1.2)
+	_save()
+
+
+func _diff_rect(i: int) -> Rect2:
+	return Rect2(W / 2.0 - 75.0 + (i - 1) * 170.0, field_h * 0.24 + 470.0, 150, 56)
+
+
+## A tap on the title screen: on a difficulty button it picks that difficulty, anywhere else it starts.
+func _title_tap(p: Vector2) -> void:
+	for i in DIFFS.size():
+		if _diff_rect(i).grow(6).has_point(p):
+			_set_diff(DIFFS[i])
+			return
+	_tap()
 
 
 func _tap() -> void:
@@ -410,7 +502,12 @@ func _process(delta: float) -> void:
 			if dist > STAGE_LEN:
 				dist = 0.0
 			_update_weeds(dt)
-			if Input.is_action_just_pressed("ok"):
+			var di := DIFFS.find(diff)
+			if Input.is_action_just_pressed("left"):
+				_set_diff(DIFFS[maxi(di - 1, 0)])
+			elif Input.is_action_just_pressed("right"):
+				_set_diff(DIFFS[mini(di + 1, DIFFS.size() - 1)])
+			elif Input.is_action_just_pressed("ok"):
 				_start_game()
 		"play":
 			_update_play(dt)
@@ -463,8 +560,8 @@ func _to_title() -> void:
 
 
 func _new_player() -> void:
-	pl = {"pos": Vector2(W / 2.0, field_h - 150.0), "hp": 3, "inv": 0.0, "speed_lv": 0, "gun_lv": 0, "twin": false, "badge": 0.0,
-		"walk": 0.0, "fire_cd": 0.0, "aim": Vector2(0, -1), "flash": 0.0, "dead": false,
+	pl = {"pos": Vector2(W / 2.0, field_h - 150.0), "hp": D().hp, "inv": 0.0, "speed_lv": 0, "gun_lv": 0, "twin": false, "badge": 0.0,
+		"walk": 0.0, "fire_cd": 0.0, "aim": Vector2(0, -1), "flash": 0.0, "dead": false, "hp_max": maxi(5, D().hp),
 		"guns": {"pistol": -1}, "gun": "pistol", "horse": 0}
 
 
@@ -528,6 +625,33 @@ func _build_stage(i: int) -> void:
 			var x := rng.randf_range(m[0] + 10, m[0] + 60) if side == 0 else rng.randf_range(W - m[1] - 60, W - m[1] - 10)
 			decor.append({"kind": "cactus" if rng.randf() < 0.6 else "bush", "pos": Vector2(x, y), "s": rng.randf_range(0.8, 1.3), "seed": rng.randf() * 50.0})
 			y -= rng.randf_range(90, 200)
+	elif th == "mine":
+		var y := 1500.0
+		while y > end:
+			decor.append({"kind": "timber", "y": y, "seed": rng.randf() * 10.0})
+			if rng.randf() < 0.6:
+				var side := rng.randi() % 2
+				decor.append({"kind": "orepile", "pos": Vector2(rng.randf_range(10, m[0] - 40) if side == 0 else rng.randf_range(W - m[1] + 40, W - 10), y - 120.0),
+					"seed": rng.randf() * 10.0})
+			y -= rng.randf_range(230, 300)
+	elif th == "desert":
+		var y := 1500.0
+		while y > end:
+			var side := rng.randi() % 2
+			var x := rng.randf_range(12, m[0] - 6) if side == 0 else rng.randf_range(W - m[1] + 6, W - 12)
+			var r := rng.randf()
+			decor.append({"kind": "cactus" if r < 0.45 else ("skull" if r < 0.7 else "dune"), "pos": Vector2(x, y), "s": rng.randf_range(0.8, 1.3), "seed": rng.randf() * 50.0})
+			if rng.randf() < 0.25:
+				decor.append({"kind": "skull", "pos": Vector2(rng.randf_range(m[0] + 30, W - m[1] - 30), y - 60.0), "s": 0.8, "seed": rng.randf() * 50.0})
+			y -= rng.randf_range(70, 150)
+	elif th == "fort":
+		var y := 1500.0
+		while y > end:
+			decor.append({"kind": "tower", "side": rng.randi() % 2, "y": y})
+			if rng.randf() < 0.7:
+				decor.append({"kind": "tent", "pos": Vector2(rng.randf_range(24, m[0] - 60), y - 260.0) if rng.randf() < 0.5 else Vector2(rng.randf_range(W - m[1] + 60, W - 24), y - 260.0),
+					"col": [Color("#d8cbb0"), Color("#c9b48a"), Color("#b8a888")][rng.randi() % 3]})
+			y -= rng.randf_range(520, 760)
 	else:
 		var y := 1500.0
 		while y > end:
@@ -552,7 +676,12 @@ func _build_stage(i: int) -> void:
 					"half": Vector2(16, 16), "hp": 3, "solid": true, "hit": 0.0, "seed": rng.randf() * 10.0})
 		elif th == "canyon" and rng.randf() < 0.5:
 			props.append({"kind": "rock", "pos": Vector2(rng.randf_range(m[0] + 40, W - m[1] - 40), y2), "half": Vector2(24, 20), "hp": -1, "solid": true, "hit": 0.0, "seed": rng.randf() * 10.0})
-		elif th == "town" and rng.randf() < 0.25:
+		elif th == "mine" and rng.randf() < 0.5:
+			props.append({"kind": "cart", "pos": Vector2(rng.randf_range(m[0] + 40, W - m[1] - 40), y2), "half": Vector2(22, 30), "hp": -1, "solid": true, "hit": 0.0, "seed": rng.randf() * 10.0})
+		elif th == "desert" and rng.randf() < 0.45:
+			props.append({"kind": "rock", "pos": Vector2(rng.randf_range(m[0] + 40, W - m[1] - 40), y2), "half": Vector2(24, 20), "hp": -1, "solid": true, "hit": 0.0,
+				"seed": rng.randf() * 10.0, "col": Color("#c9a77a")})
+		elif th in ["town", "fort"] and rng.randf() < 0.25:
 			props.append({"kind": "wagon", "pos": Vector2(rng.randf_range(m[0] + 50, W - m[1] - 50), y2), "half": Vector2(30, 62), "hp": -1, "solid": true, "hit": 0.0, "seed": 0.0})
 		y2 -= rng.randf_range(170, 280)
 	# the attacks
@@ -566,7 +695,7 @@ func _build_stage(i: int) -> void:
 		var g: String = pool[rng.randi() % pool.size()]
 		if d < SHOP_AT - 1200.0 or d > SHOP_AT + 250.0:   # a quiet street around the trading post
 			events.append([d, g])
-		d += rng.randf_range(250, 400) / (1.0 + loop * 0.25)
+		d += rng.randf_range(250, 400) / (1.0 + loop * 0.25) * D().gap
 	# the trading post: a counter across the middle of the street, halfway up
 	var shop_y := -SHOP_AT + field_h * 0.3
 	props = props.filter(func(p: Dictionary) -> bool: return p.pos.y < shop_y - 220.0 or p.pos.y > shop_y + 360.0)
@@ -871,7 +1000,7 @@ func _update_enemies(dt: float) -> void:
 						e.pos += to.normalized() * 95.0 * dt
 						e.walk += dt * 9.0
 				elif e.state == "aim":
-					e.st -= dt
+					e.st -= dt * D().pace
 					if e.st <= 0.0:
 						if e.kind == "outlaw":
 							_enemy_shot(e.pos + to_pl * 22.0, to_pl, 290.0 * speed_k, "ball")
@@ -901,7 +1030,7 @@ func _update_enemies(dt: float) -> void:
 					if to.length() < 10.0:
 						e.state = "gone"
 			"rifleman":
-				e.st -= dt
+				e.st -= dt * D().pace
 				if e.state == "down" and e.st <= 0.0 and _screen_y(e.pos.y) > 40.0:
 					e.state = "up"
 					e.st = 1.4
@@ -917,7 +1046,7 @@ func _update_enemies(dt: float) -> void:
 				e.pos.y += 190.0 * speed_k * dt
 				e.pos.x += sin(e.t * 1.5) * 40.0 * dt
 				e.pos.x = clampf(e.pos.x, m[0] + 30, W - m[1] - 30)
-				e.fire -= dt
+				e.fire -= dt * D().pace
 				if e.fire <= 0.0 and e.pos.y < pl.pos.y - 60.0:
 					e.fire = 0.9
 					_enemy_shot(e.pos + to_pl * 30.0, to_pl, 320.0 * speed_k, "ball")
@@ -929,7 +1058,7 @@ func _update_enemies(dt: float) -> void:
 
 
 func _enemy_shot(p: Vector2, dir: Vector2, speed: float, kind: String) -> void:
-	ebul.append({"pos": p, "vel": dir * speed, "kind": kind, "rot": 0.0})
+	ebul.append({"pos": p, "vel": dir * speed * D().shot, "kind": kind, "rot": 0.0})
 	if kind != "knife" and kind != "card":
 		play("eshot", -6.0)
 
@@ -950,7 +1079,7 @@ func _kill(e: Dictionary) -> void:
 	_burst(e.pos, Color("#d6b07a"), 8, "dust")
 	play("down")
 	if randf() < 0.6:
-		pickups.append({"kind": "coin", "val": DROP[e.kind] * (loop + 1), "pos": e.pos, "t": 0.0})
+		pickups.append({"kind": "coin", "val": roundi(DROP[e.kind] * (loop + 1) * D().drop), "pos": e.pos, "t": 0.0})
 	var owned: Array = pl.guns.keys().filter(func(g: String) -> bool: return g != "pistol")
 	if not owned.is_empty() and randf() < 0.35:
 		var w: String = pl.gun if pl.gun != "pistol" and randf() < 0.6 else owned[randi() % owned.size()]
@@ -1067,7 +1196,12 @@ func _explode(p: Vector2, r: float) -> void:
 func _update_pickups(dt: float) -> void:
 	for p in pickups:
 		p.t += dt
-		if (p.pos - pl.pos).length() < 34.0 and not pl.dead:
+		var dd: float = (p.pos - pl.pos).length()
+		if dd < MAGNET and not pl.dead and screen == "play":   # pulled in, faster the closer it gets
+			p.pos = (p.pos as Vector2).move_toward(pl.pos, (260.0 + 900.0 * (1.0 - dd / MAGNET)) * dt)
+			p.t = minf(p.t, 10.0)
+			dd = (p.pos - pl.pos).length()
+		if dd < 34.0 and not pl.dead:
 			p.dead = true
 			var info: Dictionary = PICKS[p.kind]
 			var label: String = info.label
@@ -1085,7 +1219,7 @@ func _update_pickups(dt: float) -> void:
 					pl.guns[w] = mini(pl.guns.get(w, 0) + int(g.pick), int(g.max))
 					label = "%s +%d" % [g.name, g.pick]
 				"heart":
-					pl.hp = mini(pl.hp + 1, 5)
+					pl.hp = mini(pl.hp + 1, pl.hp_max)
 				"boots":
 					pl.speed_lv = mini(pl.speed_lv + 1, 3)
 				"rifle":
@@ -1234,7 +1368,7 @@ func _shop_tap(p: Vector2) -> void:
 func _spawn_boss() -> void:
 	var key: String = STAGES[stage].boss
 	var b: Dictionary = BOSSES[key]
-	var hp: float = b.hp * (1.0 + 0.35 * loop)
+	var hp: float = b.hp * (1.0 + 0.35 * loop) * D().boss
 	boss = {"key": key, "pos": Vector2(W / 2.0, -dist - 120.0), "hp": hp, "max": hp, "t": 0.0, "st": 0.0, "state": "enter",
 		"fire": 1.5, "fire2": 4.0, "hit": 0.0, "ang": 0.0, "sweep": 0.0, "down_t": 0.0}
 	_send_foes_away()
@@ -1269,8 +1403,8 @@ func _update_boss(dt: float) -> void:
 		return
 	var to_pl: Vector2 = (pl.pos - b.pos).normalized()
 	var span := W / 2.0 - maxf(m[0], m[1]) - 60.0
-	b.fire -= dt
-	b.fire2 -= dt
+	b.fire -= dt * D().pace
+	b.fire2 -= dt * D().pace
 	match b.key:
 		"mae":
 			b.pos.x = W / 2.0 + sin(b.t * 0.9) * span
@@ -1309,6 +1443,60 @@ func _update_boss(dt: float) -> void:
 				b.fire2 = 2.6 / k
 				for i in 3:
 					_throw_bomb(b.pos, pl.pos + Vector2((i - 1) * 100.0, randf_range(-40, 40)))
+		"pete":
+			# rides his ore cart along the top, lobbing dynamite and scattering rock
+			b.pos.x = W / 2.0 + sin(b.t * 0.8) * span
+			var angry: bool = b.hp < b.max * 0.5
+			if b.fire <= 0.0:
+				b.fire = (1.5 if angry else 2.0) / k
+				for i in (3 if angry else 2):
+					_throw_bomb(b.pos, pl.pos + Vector2((i - 0.5 * (2 if angry else 1)) * 110.0, randf_range(-30, 30)))
+			if b.fire2 <= 0.0:
+				b.fire2 = 3.2 / k
+				for i in 12:
+					_enemy_shot(b.pos + Vector2(0, 20), Vector2.RIGHT.rotated(TAU * i / 12.0 + b.t * 0.7), 230.0 * k, "ball")
+				play("throw")
+		"vulture":
+			# circles on horseback, firing quick bursts and a spinning spray
+			b.pos.x = W / 2.0 + sin(b.t * 1.1) * (span + 20.0)
+			b.pos.y = home + sin(b.t * 2.2) * 50.0
+			if b.sweep > 0.0:
+				b.sweep -= dt
+				b.ang += dt * 5.0
+				b.st -= dt
+				if b.st <= 0.0:
+					b.st = 0.07
+					for a in [0.0, PI]:
+						_enemy_shot(b.pos, Vector2.RIGHT.rotated(b.ang + a), 240.0 * k, "ball")
+			elif b.fire <= 0.0:
+				b.fire = 1.3 / k
+				for i in 3:
+					_enemy_shot(b.pos + to_pl * (30.0 + i * 18.0), to_pl, (360.0 + i * 25.0) * k, "ball")
+			if b.fire2 <= 0.0:
+				b.fire2 = 5.5
+				b.sweep = 1.6
+				b.st = 0.0
+		"havoc":
+			# a big cannon at the gate: cannonballs that burst, fans of musket fire, and a sweep when hurt
+			b.pos.x = move_toward(b.pos.x, clampf(pl.pos.x, W / 2.0 - span * 0.6, W / 2.0 + span * 0.6), 35.0 * dt)
+			b.ang = lerp_angle(b.ang, to_pl.angle(), dt * 3.0)
+			if b.fire <= 0.0:
+				b.fire = 2.1 / k
+				_throw_bomb(b.pos + Vector2.RIGHT.rotated(b.ang) * 60.0, pl.pos + Vector2(randf_range(-20, 20), randf_range(-20, 20)))
+				_explode_fx(b.pos + Vector2.RIGHT.rotated(b.ang) * 70.0)
+			if b.fire2 <= 0.0:
+				b.fire2 = 2.6 / k
+				for i in 7:
+					_enemy_shot(b.pos + Vector2(0, 40), to_pl.rotated((i - 3) * 0.16), 300.0 * k, "ball")
+				play("eshot")
+			if b.hp < b.max * 0.5:
+				b.sweep += dt
+				if fmod(b.sweep, 5.0) < 1.6:
+					b.st -= dt
+					if b.st <= 0.0:
+						b.st = 0.09 / k
+						var a := PI / 2.0 + sin(b.sweep * 3.0) * 1.0
+						_enemy_shot(b.pos + Vector2(0, 40), Vector2.RIGHT.rotated(a), 320.0 * k, "ball")
 	if (pl.pos - b.pos).length() < info.r + 14.0:
 		_hurt_player()
 
@@ -1413,7 +1601,10 @@ func _draw() -> void:
 				Art.crate(self, p.pos, p.hit)
 			"rock":
 				Art.shadow(self, p.pos, 28, 20, sd)
-				Art.rock(self, p.pos, 26.0, p.seed, Color("#a0705a"))
+				Art.rock(self, p.pos, 26.0, p.seed, p.get("col", Color("#a0705a")))
+			"cart":
+				draw_rect(Rect2(p.pos - Vector2(24, 32) + sd, Vector2(48, 64)), Art.SHADOW)
+				_draw_cart(p.pos, p.hit, p.seed)
 			"wagon":
 				draw_rect(Rect2(p.pos - Vector2(32, 62) + sd, Vector2(64, 124)), Art.SHADOW)
 				Art.wagon(self, p.pos, p.hit)
@@ -1505,6 +1696,31 @@ func _draw_ground() -> void:
 		"canyon":
 			for side in 2:
 				_draw_wall(side, top, bottom)
+		"mine":
+			# the cart track up the middle, then grey rock walls
+			var ty := floorf(top / 28.0) * 28.0
+			while ty < bottom:
+				draw_rect(Rect2(W / 2.0 - 30, ty, 60, 9), Color("#5a4632"))
+				ty += 28.0
+			for rx in [W / 2.0 - 20.0, W / 2.0 + 20.0]:
+				draw_line(Vector2(rx, top), Vector2(rx, bottom), Color("#3a3a42"), 4.0)
+				draw_line(Vector2(rx - 1, top), Vector2(rx - 1, bottom), Color("#a0a6b0"), 1.2)
+			for side in 2:
+				_draw_wall(side, top, bottom, [Color("#3a3436"), Color("#4e4648"), Color("#655b58"), Color("#7c706a")])
+		"desert":
+			pass
+		"fort":
+			for side in 2:
+				var wx: float = m[0] - 16.0 if side == 0 else W - m[1] + 16.0
+				var out0: float = 0.0 if side == 0 else wx
+				draw_rect(Rect2(out0, top, wx if side == 0 else W - wx, bottom - top), Color("#86704e"))
+				draw_rect(Rect2(wx + (6.0 if side == 0 else -30.0), top, 24, bottom - top), Color("#6b4a2e"))
+				var ly := floorf(top / 17.0) * 17.0
+				while ly < bottom:
+					draw_circle(Vector2(wx, ly), 9.5, Color("#4a3220"))
+					draw_circle(Vector2(wx - 1, ly - 1), 7.5, Color("#8a6440"))
+					draw_circle(Vector2(wx - 1, ly - 1), 3.5, Color("#a87e52"))
+					ly += 17.0
 		"rail":
 			draw_rect(Rect2(0, top, 140, bottom - top), Color("#8a7a6a"))
 			var y := floorf(top / 26.0) * 26.0
@@ -1527,8 +1743,9 @@ func _wall_x(side: int, y: float) -> float:
 	return 66.0 + 26.0 * sin(y * 0.004 + s) + 14.0 * sin(y * 0.011 + s * 2.0) + 6.0 * sin(y * 0.03 + s)
 
 
-func _draw_wall(side: int, top: float, bottom: float) -> void:
-	var cols := [Color("#7a3a26"), Color("#9c4f32"), Color("#c06a42"), Color("#d98a5a")]
+func _draw_wall(side: int, top: float, bottom: float, cols: Array = []) -> void:
+	if cols.is_empty():
+		cols = [Color("#7a3a26"), Color("#9c4f32"), Color("#c06a42"), Color("#d98a5a")]
 	var insets := [0.0, 14.0, 28.0, 44.0]
 	var shade := PackedVector2Array()
 	for layer in 4:
@@ -1583,6 +1800,63 @@ func _draw_decor(sd: Vector2) -> void:
 					continue
 				draw_rect(Rect2(40 - 30 + sd.x, d.y0 + sd.y, 60, d.y1 - d.y0), Art.SHADOW)
 				Art.freight_car(self, 38.0, d.y0, d.y1, d.col)
+			"timber":
+				if d.y < top or d.y > bottom:
+					continue
+				for side in 2:
+					var wx := _wall_x(side, d.y)
+					var x: float = wx + 8.0 if side == 0 else W - wx - 8.0
+					draw_rect(Rect2(x - 7, d.y - 7, 14, 14), Color("#4a3220"))
+					draw_rect(Rect2(x - 5, d.y - 5, 10, 10), Color("#7a5232"))
+					var lx: float = x + (16.0 if side == 0 else -16.0)
+					var fl := 0.85 + 0.15 * sin(t * 9.0 + d.seed + side)
+					draw_circle(Vector2(lx, d.y + 14), 34.0 * fl, Color(1.0, 0.75, 0.35, 0.12))
+					draw_circle(Vector2(lx, d.y + 14), 5.0, Color("#ffd27a"))
+			"orepile":
+				if d.pos.y < top or d.pos.y > bottom:
+					continue
+				for k in 5:
+					var o := Vector2(Art.hash1(d.seed + k) * 40.0 - 20.0, Art.hash1(d.seed * 2.0 + k) * 24.0 - 12.0)
+					Art.rock(self, d.pos + o, 10.0 + 4.0 * Art.hash1(d.seed + k * 3.0), d.seed + k, Color("#6a6470") if k % 2 == 0 else Color("#8a8a9a"))
+				draw_circle(d.pos + Vector2(6, -4), 3.0, Color("#e8e8f0"))
+			"skull":
+				if d.pos.y < top or d.pos.y > bottom:
+					continue
+				var q: Vector2 = d.pos
+				var k: float = d.s
+				Art.ellipse(self, q, 9.0 * k, 8.0 * k, Color("#f2ead8"))
+				draw_rect(Rect2(q + Vector2(-5, 4) * k, Vector2(10, 7) * k), Color("#f2ead8"))
+				for sx in [-1.0, 1.0]:
+					draw_circle(q + Vector2(sx * 3.5, -1) * k, 2.2 * k, Color("#3a2a20"))
+					draw_polyline(PackedVector2Array([q + Vector2(sx * 8, -4) * k, q + Vector2(sx * 16, -10) * k, q + Vector2(sx * 20, -4) * k]), Color("#f2ead8"), 3.0 * k, true)
+			"dune":
+				if d.pos.y < top - 60 or d.pos.y > bottom + 60:
+					continue
+				Art.ellipse(self, d.pos, 46.0 * d.s, 20.0 * d.s, Color("#d6b47a"))
+				Art.ellipse(self, d.pos + Vector2(-6, -4), 36.0 * d.s, 13.0 * d.s, Color("#f0d8a4"))
+			"tower":
+				if d.y < top or d.y - 90 > bottom:
+					continue
+				var wx: float = m[0] - 16.0 if d.side == 0 else W - m[1] + 16.0
+				var c := Vector2(wx, d.y)
+				draw_rect(Rect2(c - Vector2(40, 40) + sd * 2.0, Vector2(80, 80)), Art.SHADOW)
+				draw_rect(Rect2(c - Vector2(40, 40), Vector2(80, 80)), Color("#5a3a22"))
+				draw_rect(Rect2(c - Vector2(34, 34), Vector2(68, 68)), Color("#8a6440"))
+				for k in 4:
+					draw_line(c + Vector2(-34, -34 + k * 17), c + Vector2(34, -34 + k * 17), Color("#6b4a2e"), 2.0)
+				draw_colored_polygon(PackedVector2Array([c + Vector2(-44, -44), c + Vector2(44, -44), c + Vector2(0, -6)]), Color("#7a3a26"))
+				draw_colored_polygon(PackedVector2Array([c + Vector2(-44, 44), c + Vector2(44, 44), c + Vector2(0, 6)]), Color("#5a2a1a"))
+				draw_line(c + Vector2(0, -40), c + Vector2(0, -78), Color("#3a2416"), 3.0)
+				var wave := sin(t * 4.0 + d.y) * 4.0
+				draw_colored_polygon(PackedVector2Array([c + Vector2(0, -78), c + Vector2(26, -72 + wave), c + Vector2(0, -64)]), Color("#2a2a26"))
+			"tent":
+				if d.pos.y < top or d.pos.y > bottom:
+					continue
+				var q: Vector2 = d.pos
+				draw_rect(Rect2(q - Vector2(30, 24) + sd, Vector2(60, 48)), Art.SHADOW)
+				draw_colored_polygon(PackedVector2Array([q + Vector2(-30, -24), q + Vector2(0, -24), q + Vector2(0, 24), q + Vector2(-30, 24)]), (d.col as Color).darkened(0.15))
+				draw_colored_polygon(PackedVector2Array([q + Vector2(0, -24), q + Vector2(30, -24), q + Vector2(30, 24), q + Vector2(0, 24)]), d.col)
+				draw_line(q + Vector2(0, -26), q + Vector2(0, 26), Color("#6b5a44"), 3.0)
 			"pole":
 				if d.pos.y < top or d.pos.y > bottom:
 					continue
@@ -1629,6 +1903,19 @@ func _draw_shop_stall(p: Dictionary, sd: Vector2) -> void:
 		var a := c + Vector2(0, p.half.y + 26 + b)
 		draw_colored_polygon(PackedVector2Array([a, a + Vector2(-14, 18), a + Vector2(14, 18)]), Color("#ffd166"))
 		_label("SHOP HERE", a + Vector2(0, 46), 20, Color("#ffe8b0"), HORIZONTAL_ALIGNMENT_CENTER, 5, false, self)
+
+
+func _draw_cart(p: Vector2, white: float, seed: float) -> void:
+	var iron := Color("#4a4a52").lerp(Color.WHITE, white)
+	for sx in [-1.0, 1.0]:
+		for sy in [-1.0, 1.0]:
+			draw_rect(Rect2(p + Vector2(sx * 25 - 4, sy * 18 - 7), Vector2(8, 14)), Color("#2a2a30"))
+	draw_rect(Rect2(p - Vector2(22, 30), Vector2(44, 60)), iron.darkened(0.3))
+	draw_rect(Rect2(p - Vector2(18, 26), Vector2(36, 52)), iron)
+	for k in 6:
+		var o := Vector2(Art.hash1(seed + k) * 24.0 - 12.0, Art.hash1(seed * 3.0 + k) * 36.0 - 18.0)
+		draw_circle(p + o, 7.0, Color("#6a6470"))
+		draw_circle(p + o - Vector2(2, 2), 4.0, Color("#9a96a6") if k % 3 else Color("#d8d8e8"))
 
 
 func _draw_foe(e: Dictionary, sd: Vector2) -> void:
@@ -1732,6 +2019,39 @@ func _draw_boss(sd: Vector2) -> void:
 				{"hat": Color("#1e2a4a"), "shirt": Color("#2a3a6a"), "pants": Color("#1e2a4a"), "bandana": Color(0, 0, 0, 0), "hair": Color("#ddd")}, 1.8, 0.0, white)
 			for side in [-1.0, 1.0]:
 				draw_polyline(PackedVector2Array([p + Vector2(0, 10), p + Vector2(side * 9, 8), p + Vector2(side * 15, 12)]), Color("#e8e8e8"), 4.0, true)
+		"pete":
+			for ry in [-18.0, 18.0]:
+				draw_line(Vector2(-20, p.y + 34 + ry * 0.5), Vector2(W + 20, p.y + 34 + ry * 0.5), Color("#3a3a42"), 4.0)
+			Art.shadow(self, p + Vector2(0, 14), 52, 34, sd)
+			_draw_cart(p + Vector2(0, 30), white, 3.0)
+			Art.gunslinger(self, p, Vector2(0, 1), (pl.pos - p).normalized(), 0.0, BOSS_LOOK.pete, 1.8, 0.0, white)
+			draw_circle(p + Vector2(0, -10), 4.0, Color("#fff2a0"))
+			draw_circle(p + Vector2(0, -10), 40.0, Color(1, 0.85, 0.4, 0.12))
+			for i in 3:   # a bundle of dynamite in his hand
+				draw_rect(Rect2(p + Vector2(28 + i * 6, -4), Vector2(5, 16)), Color("#c0392b"))
+			draw_circle(p + Vector2(34, -8), 3.0 + sin(t * 20.0), Color("#ffd166"))
+		"vulture":
+			Art.shadow(self, p + Vector2(0, 6), 20, 36, sd)
+			Art.horse(self, p, b.t * 1.5, Color("#2a2228"), white)
+			Art.gunslinger(self, p + Vector2(0, -2), Vector2(0, 1), (pl.pos - p).normalized(), 0.0, BOSS_LOOK.vulture, 1.5, 0.0, white)
+			for i in 5:   # the poncho fringe flaps like wings
+				var a := PI + i * PI / 4.0
+				var flap := sin(t * 8.0 + i) * 4.0
+				draw_line(p + Vector2(cos(a), sin(a)) * 16.0, p + Vector2(cos(a), sin(a)) * (30.0 + flap), Color("#5a2216"), 4.0, true)
+		"havoc":
+			Art.shadow(self, p + Vector2(0, 16), 64, 40, sd)
+			draw_rect(Rect2(p - Vector2(70, 50), Vector2(140, 26)), Color("#6b4a2e"))
+			for i in 7:
+				draw_circle(p + Vector2(-60 + i * 20, -50), 9.0, Color("#8a6440"))
+			Art.gunslinger(self, p + Vector2(0, -26), Vector2(0, 1), (pl.pos - p).normalized(), 0.0, BOSS_LOOK.havoc, 1.9, 0.0, white)
+			var dir := Vector2.RIGHT.rotated(b.ang)
+			var gun := p + Vector2(0, 20)
+			for k in [-1.0, 1.0]:
+				Art.ellipse(self, gun + dir.orthogonal() * k * 34.0, 10, 22, Color("#3a2618"), dir.angle())
+			draw_line(gun - dir * 20.0, gun + dir * 70.0, Color("#1e1e24").lerp(Color.WHITE, white), 26.0, true)
+			draw_line(gun - dir * 18.0, gun + dir * 68.0, Color("#3a3a44").lerp(Color.WHITE, white), 18.0, true)
+			draw_circle(gun + dir * 70.0, 10.0, Color("#111"))
+			draw_circle(gun - dir * 22.0, 12.0, Color("#2a2a30"))
 	if fade < 1.0:
 		draw_circle(p, 80.0, Color(1, 0.8, 0.4, (1.0 - fade) * 0.3))
 
@@ -1842,7 +2162,7 @@ func _label(s: String, p: Vector2, size: int, col: Color, align := HORIZONTAL_AL
 func _draw_hud() -> void:
 	var c := hud
 	# warm light from the top and a soft vignette
-	var glow := Color(1.0, 0.75, 0.4, 0.10 + 0.12 * stage)
+	var glow := Color(1.0, 0.75, 0.4, STAGES[stage].get("glow", 0.10 + 0.12 * stage))
 	c.draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(W, 0), Vector2(W, field_h * 0.4), Vector2(0, field_h * 0.4)]),
 		PackedColorArray([glow, glow, Color(glow, 0), Color(glow, 0)]))
 	var v0 := Color(0.12, 0.05, 0.05, 0.35)
@@ -1872,7 +2192,7 @@ func _draw_hud() -> void:
 		c.draw_rect(Rect2(0, 0, W, field_h), Color(0.1, 0.02, 0.02, minf(0.55, over_t)))
 		_label("YOU'VE BEEN", Vector2(W / 2.0, field_h * 0.38), 40, Color("#ffe8b0"), HORIZONTAL_ALIGNMENT_CENTER)
 		_label("GUNNED DOWN", Vector2(W / 2.0, field_h * 0.38 + 70), 64, Color("#ff7b6b"), HORIZONTAL_ALIGNMENT_CENTER, 14)
-		_label("SCORE  %d" % score, Vector2(W / 2.0, field_h * 0.38 + 140), 34, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+		_label("SCORE  %d   (%s)" % [score, D().name], Vector2(W / 2.0, field_h * 0.38 + 140), 34, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 		if new_best and fmod(t, 0.6) < 0.4:
 			_label("NEW BEST!", Vector2(W / 2.0, field_h * 0.38 + 190), 34, Color("#ffd166"), HORIZONTAL_ALIGNMENT_CENTER)
 		if over_t > 1.2:
@@ -1881,7 +2201,7 @@ func _draw_hud() -> void:
 		c.draw_rect(Rect2(0, 0, W, field_h), Color(0.25, 0.08, 0.02, minf(0.55, over_t)))
 		_label("THE FRONTIER", Vector2(W / 2.0, field_h * 0.34), 48, Color("#ffe8b0"), HORIZONTAL_ALIGNMENT_CENTER, 12)
 		_label("IS SAFE AGAIN", Vector2(W / 2.0, field_h * 0.34 + 64), 48, Color("#ffd166"), HORIZONTAL_ALIGNMENT_CENTER, 12)
-		_label("SCORE  %d" % score, Vector2(W / 2.0, field_h * 0.34 + 140), 34, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+		_label("SCORE  %d   (%s)" % [score, D().name], Vector2(W / 2.0, field_h * 0.34 + 140), 34, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 		if over_t > 2.0:
 			_label("TAP TO RIDE AGAIN (HARDER)" if touch else "PRESS SPACE TO RIDE AGAIN (HARDER)", Vector2(W / 2.0, field_h * 0.34 + 210), 24, Color(1, 1, 1, 0.85), HORIZONTAL_ALIGNMENT_CENTER)
 
@@ -1938,10 +2258,7 @@ func _draw_poster() -> void:
 	Art.wanted(c, r, font)
 	_label("WANTED", Vector2(W / 2.0, r.position.y + 78), 64, Color("#3a2416"), HORIZONTAL_ALIGNMENT_CENTER, 2)
 	c.draw_rect(Rect2(r.position + Vector2(70, 100), Vector2(240, 190)), Color("#cdb47a"))
-	var look := {"mae": {"hat": Color("#2a1a30"), "shirt": Color("#9a3a6a"), "pants": Color("#3a1a3a"), "bandana": Color(0, 0, 0, 0), "hair": Color("#c96")},
-		"jack": {"hat": Color("#3a3a40"), "shirt": Color("#8a9098"), "pants": Color("#3a3a40"), "bandana": Color("#2a2a30"), "hair": Color("#222")},
-		"conductor": {"hat": Color("#1e2a4a"), "shirt": Color("#2a3a6a"), "pants": Color("#1e2a4a"), "bandana": Color(0, 0, 0, 0), "hair": Color("#ddd")}}
-	Art.gunslinger(c, r.position + Vector2(190, 200), Vector2(0, 1), Vector2(0.4, 0.9).normalized(), 0.0, look[STAGES[stage].boss], 3.2)
+	Art.gunslinger(c, r.position + Vector2(190, 200), Vector2(0, 1), Vector2(0.4, 0.9).normalized(), 0.0, BOSS_LOOK[STAGES[stage].boss], 3.2)
 	_label(info.name, Vector2(W / 2.0, r.position.y + 340), 34, Color("#3a2416"), HORIZONTAL_ALIGNMENT_CENTER, 2)
 	_label("DEAD OR ALIVE", Vector2(W / 2.0, r.position.y + 380), 22, Color("#6b3a22"), HORIZONTAL_ALIGNMENT_CENTER, 2)
 	_label("$%d REWARD" % _bounty_cash(STAGES[stage].boss), Vector2(W / 2.0, r.position.y + 432), 40, Color("#8a2a1a"), HORIZONTAL_ALIGNMENT_CENTER, 2)
@@ -1956,15 +2273,21 @@ func _draw_title() -> void:
 	_label("SUNDOWN", Vector2(W / 2.0, y), 110, Color("#ffb347"), HORIZONTAL_ALIGNMENT_CENTER, 18)
 	_label("SHOWDOWN", Vector2(W / 2.0, y + 110), 92, Color("#ffe8b0"), HORIZONTAL_ALIGNMENT_CENTER, 18)
 	_label("Clean up the frontier, one outlaw at a time.", Vector2(W / 2.0, y + 170), 24, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
-	Art.gunslinger(c, Vector2(W / 2.0, y + 300), Vector2(0, 1), Vector2(0.5, 0.86), sin(t), LOOKS.player, 3.0, 0.08 if fmod(t, 2.0) < 0.06 else 0.0)
+	Art.gunslinger(c, Vector2(W / 2.0, y + 285), Vector2(0, 1), Vector2(0.5, 0.86), sin(t), LOOKS.player, 3.0, 0.08 if fmod(t, 2.0) < 0.06 else 0.0)
 	if fmod(t, 1.0) < 0.7:
-		_label("TAP TO RIDE" if touch else "PRESS SPACE TO RIDE", Vector2(W / 2.0, y + 470), 40, Color("#ffd166"), HORIZONTAL_ALIGNMENT_CENTER, 10)
+		_label("TAP TO RIDE" if touch else "PRESS SPACE TO RIDE", Vector2(W / 2.0, y + 430), 40, Color("#ffd166"), HORIZONTAL_ALIGNMENT_CENTER, 10)
+	for i in DIFFS.size():
+		var r := _diff_rect(i)
+		var on: bool = DIFFS[i] == diff
+		c.draw_rect(r.grow(3), Color("#3a2416"))
+		c.draw_rect(r, Color("#ffd166") if on else Color("#5a3a22"))
+		_label(DIFF[DIFFS[i]].name, Vector2(r.get_center().x, r.position.y + 38), 24, Color("#3a2416") if on else Color("#e9d6a8"), HORIZONTAL_ALIGNMENT_CENTER, 2)
 	if best > 0:
-		_label("BEST  %d" % best, Vector2(W / 2.0, y + 520), 26, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
-	var lines := ["Joystick: walk.  Three buttons: shoot up-left, up, up-right.", "Gun button: switch weapon.  Spend your $ at the trading post."] if touch else \
-		["Arrows / WASD: walk", "Z / X / C (or J / K / L): shoot up-left, up, up-right", "Q / Tab or 1-4: switch weapon.  Spend your $ at the trading post.", "P: pause    M: mute    F11: fullscreen"]
+		_label("BEST (%s)  %d" % [D().name, best], Vector2(W / 2.0, y + 575), 26, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	var lines := ["Joystick: walk.  Three buttons: shoot up-left, up, up-right.", "Gun button: switch weapon.  Tap a difficulty to pick it."] if touch else \
+		["Arrows / WASD: walk", "Z / X / C (or J / K / L): shoot up-left, up, up-right", "Q / Tab or 1-4: switch weapon.  Spend your $ at the trading post.", "Left / Right here: difficulty.   P: pause   M: mute   F11: fullscreen"]
 	for i in lines.size():
-		_label(lines[i], Vector2(W / 2.0, field_h - 150 + i * 30 - (lines.size() - 2) * 30), 20, Color(1, 1, 1, 0.9), HORIZONTAL_ALIGNMENT_CENTER)
+		_label(lines[i], Vector2(W / 2.0, field_h - (70.0 if touch else 150.0) + i * 30 - (lines.size() - 2) * 30), 20, Color(1, 1, 1, 0.9), HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _card(head: String, sub: String) -> void:
